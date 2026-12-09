@@ -23,6 +23,8 @@ import {
   ChevronUp,
   Pencil,
   Eye,
+  Calendar,
+  Play,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -67,6 +69,20 @@ interface InsumoCatalogo {
   unidade: string;
 }
 
+interface AgendamentoSemana {
+  id: string;
+  loja_id: string;
+  tecnico_id: string | null;
+  titulo: string;
+  tipo_servico: TipoServico;
+  data_agendada: string;
+  hora_inicio: string;
+  hora_fim?: string | null;
+  observacoes?: string | null;
+  status: 'agendado' | 'concluido' | 'cancelado';
+  lojas?: Loja;
+}
+
 const INSUMOS_FALLBACK: InsumoCatalogo[] = [
   { id: 'fb-1', nome: 'Cabo de Rede Cat5e/Cat6 (m)', categoria: 'Rede e Dados', unidade: 'm' },
   { id: 'fb-2', nome: 'Conector RJ45 Macho', categoria: 'Rede e Dados', unidade: 'un' },
@@ -90,6 +106,23 @@ const FRASES_RAPIDAS = [
   'Validado junto ao gerente da loja.',
 ];
 
+function formatarDataCurtaBR(isoDate: string): string {
+  const [ano, mes, dia] = isoDate.split('-');
+  if (!ano || !mes || !dia) return isoDate;
+  const dataObj = new Date(Number(ano), Number(mes) - 1, Number(dia));
+  const diasSemana = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+  return `${diasSemana[dataObj.getDay()]}, ${dia}/${mes}`;
+}
+
+function obterDataLocalISO(offsetDias = 0): string {
+  const d = new Date();
+  d.setDate(d.getDate() + offsetDias);
+  const ano = d.getFullYear();
+  const mes = String(d.getMonth() + 1).padStart(2, '0');
+  const dia = String(d.getDate()).padStart(2, '0');
+  return `${ano}-${mes}-${dia}`;
+}
+
 export const TecnicoDashboard: React.FC = () => {
   const { perfil, signOut } = useAuth();
   const [online, setOnline] = useState(navigator.onLine);
@@ -99,6 +132,10 @@ export const TecnicoDashboard: React.FC = () => {
   const [templates, setTemplates] = useState<ChecklistTemplate[]>([]);
   const [catalogoInsumos, setCatalogoInsumos] = useState<InsumoCatalogo[]>(INSUMOS_FALLBACK);
   const [categoriaInsumoFiltro, setCategoriaInsumoFiltro] = useState<string>('Todas');
+
+  // Agenda da Semana do Técnico
+  const [agendaSemana, setAgendaSemana] = useState<AgendamentoSemana[]>([]);
+  const [agendamentoEmExecucaoId, setAgendamentoEmExecucaoId] = useState<string | null>(null);
 
   // OS anteriores para visualização e edição
   const [ordensAnteriores, setOrdensAnteriores] = useState<OrdemServicoEditavel[]>([]);
@@ -211,11 +248,15 @@ export const TecnicoDashboard: React.FC = () => {
   }, [perfil?.id, lojaSelecionada]);
 
   const carregarDadosIniciais = async () => {
+    const hojeISO = obterDataLocalISO(0);
+    const fimSemanaISO = obterDataLocalISO(7);
+
     const [
       { data: lojasData },
       { data: templatesData },
       { data: insumosData },
       { data: osAntigasData, error: osAntigasErr },
+      { data: agendaData },
     ] = await Promise.all([
       supabase.from('lojas').select('*').order('nome'),
       supabase.from('checklist_templates').select('*').eq('ativo', true).order('ordem'),
@@ -230,6 +271,14 @@ export const TecnicoDashboard: React.FC = () => {
         .select('*, lojas(*), perfis(*), os_fotos(*)')
         .order('criado_em', { ascending: false })
         .limit(50),
+      supabase
+        .from('agendamentos')
+        .select('*, lojas(*)')
+        .eq('status', 'agendado')
+        .gte('data_agendada', hojeISO)
+        .lte('data_agendada', fimSemanaISO)
+        .order('data_agendada', { ascending: true })
+        .order('hora_inicio', { ascending: true }),
     ]);
 
     if (lojasData) setLojas(lojasData);
@@ -244,11 +293,19 @@ export const TecnicoDashboard: React.FC = () => {
       setErroCarregarOS(null);
       setOrdensAnteriores((osAntigasData as OrdemServicoEditavel[]) || []);
     }
+    if (agendaData) {
+      const lista = agendaData as AgendamentoSemana[];
+      // Mostra agendamentos atribuídos ao técnico logado ou sem técnico fixo
+      const filtrados = perfil?.id
+        ? lista.filter((a) => !a.tecnico_id || a.tecnico_id === perfil.id)
+        : lista;
+      setAgendaSemana(filtrados);
+    }
   };
 
   useEffect(() => {
     carregarDadosIniciais();
-  }, []);
+  }, [perfil?.id]);
 
   const carregarDetalhesDaLoja = async (lojaId: string) => {
     const [{ data: setData }, { data: apData }, { data: histData }] = await Promise.all([
@@ -318,6 +375,19 @@ export const TecnicoDashboard: React.FC = () => {
     setInicioEm(new Date().toISOString());
     setMostraNovaLoja(false);
     carregarDetalhesDaLoja(loja.id);
+  };
+
+  const iniciarAtendimentoAgendado = (ag: AgendamentoSemana) => {
+    const lojaAlvo = ag.lojas || lojas.find((l) => l.id === ag.loja_id);
+    if (!lojaAlvo) {
+      alert('Cliente/Loja deste agendamento não encontrado.');
+      return;
+    }
+    setAgendamentoEmExecucaoId(ag.id);
+    selecionarLoja(lojaAlvo);
+    if (ag.tipo_servico) {
+      setTipoServico(ag.tipo_servico);
+    }
   };
 
   const criarNovaLoja = async (e: React.FormEvent) => {
@@ -549,6 +619,15 @@ export const TecnicoDashboard: React.FC = () => {
       await uploadFotos(fotosAntes, 'antes');
       await uploadFotos(fotosDepois, 'depois');
 
+      // Se o atendimento veio de um item da Agenda, marca automaticamente como concluído
+      if (agendamentoEmExecucaoId) {
+        await supabase
+          .from('agendamentos')
+          .update({ status: 'concluido' })
+          .eq('id', agendamentoEmExecucaoId);
+        setAgendamentoEmExecucaoId(null);
+      }
+
       const codigoGerado =
         (osCriada as { codigo_os?: string }).codigo_os ||
         `OS-${String(osCriada.numero_os).padStart(4, '0')}`;
@@ -606,6 +685,8 @@ export const TecnicoDashboard: React.FC = () => {
   const historicoFiltrado = aparelhoSelecionadoId
     ? historicoLoja.filter((h) => h.aparelho_id === aparelhoSelecionadoId)
     : historicoLoja;
+
+  const hojeISO = obterDataLocalISO(0);
 
   return (
     <div className="min-h-screen bg-slate-100 pb-12">
@@ -669,6 +750,88 @@ export const TecnicoDashboard: React.FC = () => {
 
         {!lojaSelecionada ? (
           <>
+            {/* Agenda da Semana do Técnico */}
+            <section className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="font-extrabold text-slate-900 text-sm flex items-center gap-2">
+                  <Calendar className="w-4 h-4 text-blue-600" /> Minha Agenda da Semana (
+                  {agendaSemana.length})
+                </h2>
+                <span className="text-[11px] font-semibold text-slate-400">Próximos 7 dias</span>
+              </div>
+
+              {agendaSemana.length === 0 ? (
+                <p className="text-xs text-slate-400 text-center py-4 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                  Nenhum atendimento agendado para os próximos 7 dias.
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {agendaSemana.map((ag) => {
+                    const ehHoje = ag.data_agendada === hojeISO;
+                    return (
+                      <div
+                        key={ag.id}
+                        className={`p-3.5 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                          ehHoje
+                            ? 'bg-blue-50/70 border-blue-300'
+                            : 'bg-slate-50 border-slate-200'
+                        }`}
+                      >
+                        <div className="space-y-1 min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`text-[11px] font-extrabold px-2 py-0.5 rounded-md ${
+                                ehHoje
+                                  ? 'bg-blue-600 text-white'
+                                  : 'bg-slate-200 text-slate-700'
+                              }`}
+                            >
+                              {ehHoje ? 'HOJE' : formatarDataCurtaBR(ag.data_agendada)} •{' '}
+                              {ag.hora_inicio}
+                              {ag.hora_fim ? ` - ${ag.hora_fim}` : ''}
+                            </span>
+                            <span
+                              className={`text-[11px] px-2 py-0.5 rounded-full font-bold border ${
+                                SERVICO_LABELS[ag.tipo_servico]?.badgeClass || ''
+                              }`}
+                            >
+                              {SERVICO_LABELS[ag.tipo_servico]?.label || ag.tipo_servico}
+                            </span>
+                          </div>
+
+                          <p className="font-extrabold text-sm text-slate-900">
+                            {ag.lojas?.nome || ag.titulo}
+                          </p>
+                          {ag.titulo && ag.lojas?.nome && (
+                            <p className="text-xs font-medium text-slate-700">{ag.titulo}</p>
+                          )}
+                          {ag.lojas?.endereco && (
+                            <p className="text-[11px] text-slate-500 truncate">
+                              {ag.lojas.endereco}
+                            </p>
+                          )}
+                          {ag.observacoes && (
+                            <p className="text-[11px] text-amber-800 bg-amber-50 px-2 py-1 rounded border border-amber-200">
+                              Obs.: {ag.observacoes}
+                            </p>
+                          )}
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => iniciarAtendimentoAgendado(ag)}
+                          className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold rounded-xl shadow-sm shrink-0 transition"
+                        >
+                          <Play className="w-3.5 h-3.5" /> Iniciar Atendimento
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
+            {/* Seleção de Cliente / Loja */}
             <section className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-4">
               <div className="flex items-center justify-between">
                 <h2 className="font-extrabold text-slate-900 flex items-center gap-2">
@@ -768,12 +931,16 @@ export const TecnicoDashboard: React.FC = () => {
                       lojasFiltradas.map((loja) => (
                         <div
                           key={loja.id}
-                          onClick={() => selecionarLoja(loja)}
+                          onClick={() => {
+                            setAgendamentoEmExecucaoId(null);
+                            selecionarLoja(loja);
+                          }}
                           role="button"
                           tabIndex={0}
                           onKeyDown={(e) => {
                             if (e.key === 'Enter' || e.key === ' ') {
                               e.preventDefault();
+                              setAgendamentoEmExecucaoId(null);
                               selecionarLoja(loja);
                             }
                           }}
@@ -807,7 +974,7 @@ export const TecnicoDashboard: React.FC = () => {
               )}
             </section>
 
-            {/* Bloco sempre visível para visualizar (somente leitura) e editar OS antigas */}
+            {/* Ordens de Serviço Enviadas (Visualizar somente leitura / Editar) */}
             <section className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="font-extrabold text-slate-900 text-sm flex items-center gap-2">
@@ -895,7 +1062,10 @@ export const TecnicoDashboard: React.FC = () => {
                 </div>
                 <button
                   type="button"
-                  onClick={() => setLojaSelecionada(null)}
+                  onClick={() => {
+                    setLojaSelecionada(null);
+                    setAgendamentoEmExecucaoId(null);
+                  }}
                   className="text-xs bg-blue-700 hover:bg-blue-800 px-3 py-1.5 rounded-xl font-semibold shrink-0"
                 >
                   Trocar
