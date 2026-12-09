@@ -5,9 +5,11 @@ export type UserRole = 'admin' | 'tecnico';
 export interface Perfil {
   id: string;
   nome: string;
-  email: string;
+  email: string | null;
+  telefone?: string | null;
   role: UserRole;
   ativo: boolean;
+  criado_em?: string;
 }
 
 export interface Loja {
@@ -48,7 +50,10 @@ export interface OSFoto {
 export interface OrdemServico {
   id: string;
   numero_os: number;
+  codigo_os?: string | null;
   loja_id: string;
+  setor_id?: string | null;
+  aparelho_id?: string | null;
   tecnico_id: string;
   tipo_servico: TipoServico;
   status: StatusOS;
@@ -65,4 +70,20 @@ export interface OrdemServico {
   lojas?: Loja;
   perfis?: Perfil;
   os_fotos?: OSFoto[];
+}
+
+export interface Agendamento {
+  id: string;
+  loja_id: string;
+  tecnico_id: string | null;
+  titulo: string;
+  tipo_servico: TipoServico;
+  data_agendada: string;
+  hora_inicio: string;
+  hora_fim?: string | null;
+  observacoes?: string | null;
+  status: 'agendado' | 'concluido' | 'cancelado';
+  criado_em: string;
+  lojas?: Loja;
+  perfis?: Perfil;
 }
