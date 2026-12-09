@@ -12,6 +12,7 @@ import {
   Building2,
   UserCheck,
   Share2,
+  Eye,
 } from 'lucide-react';
 // @ts-ignore
 import html2pdf from 'html2pdf.js';
@@ -36,9 +37,9 @@ export interface OrdemServicoComprovante extends OrdemServico {
 interface ModalComprovanteOSProps {
   os: OrdemServicoComprovante;
   onClose: () => void;
+  somenteVisualizacao?: boolean;
 }
 
-// Baixa a imagem diretamente pelo SDK autenticado do Supabase Storage ou via fetch e converte em PNG Base64 com fundo branco
 async function carregarImagemComoBase64Seguro(url: string): Promise<string | null> {
   if (!url) return null;
   if (url.startsWith('data:')) return url;
@@ -46,27 +47,27 @@ async function carregarImagemComoBase64Seguro(url: string): Promise<string | nul
   try {
     let blob: Blob | null = null;
 
-    // 1. Tenta baixar pelo SDK autenticado do Supabase se for do bucket evidencias-os
-    const marcador = '/evidencias-os/';
-    const idx = url.indexOf(marcador);
-    if (idx !== -1) {
-      const caminhoArquivo = decodeURIComponent(url.slice(idx + marcador.length).split('?')[0]);
-      const { data } = await supabase.storage.from('evidencias-os').download(caminhoArquivo);
+    // 1. Extrai caminho relativo do bucket evidencias-os (funciona com URL pública ou autenticada)
+    const regexBucket = /\/storage\/v1\/object\/(?:public|sign|authenticated)\/evidencias-os\/([^?]+)/;
+    const match = url.match(regexBucket);
+    if (match && match[1]) {
+      const caminho = decodeURIComponent(match[1]);
+      const { data } = await supabase.storage.from('evidencias-os').download(caminho);
       if (data) blob = data;
     }
 
     // 2. Fallback via fetch direto
     if (!blob) {
-      const resp = await fetch(url, { cache: 'no-store' });
+      const resp = await fetch(url, { mode: 'cors', cache: 'no-store' });
       if (resp.ok) blob = await resp.blob();
     }
 
     if (!blob) return null;
 
-    // 3. Desenha em um <canvas> com fundo branco sólido para garantir compatibilidade 100% com jsPDF/html2canvas
+    // 3. Converte em PNG Base64 com fundo branco sólido
     const objectUrl = URL.createObjectURL(blob);
     try {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
+      return await new Promise<string>((resolve, reject) => {
         const img = new Image();
         img.onload = () => {
           const canvas = document.createElement('canvas');
@@ -85,7 +86,6 @@ async function carregarImagemComoBase64Seguro(url: string): Promise<string | nul
         img.onerror = () => reject(new Error('Falha ao decodificar imagem'));
         img.src = objectUrl;
       });
-      return dataUrl;
     } finally {
       URL.revokeObjectURL(objectUrl);
     }
@@ -95,8 +95,13 @@ async function carregarImagemComoBase64Seguro(url: string): Promise<string | nul
   }
 }
 
-export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({ os, onClose }) => {
+export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
+  os,
+  onClose,
+  somenteVisualizacao = false,
+}) => {
   const areaImpressaoRef = useRef<HTMLDivElement>(null);
+  const imgAssinaturaRef = useRef<HTMLImageElement>(null);
   const [gerandoPdf, setGerandoPdf] = useState(false);
 
   const [assinaturaBase64, setAssinaturaBase64] = useState<string | null>(null);
@@ -181,6 +186,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({ os, onCl
   };
 
   const handleAbrirWhatsAppDireto = () => {
+    if (somenteVisualizacao) return;
     const mensagem = montarMensagemWhatsApp();
     const telefoneLimpo = (os.lojas?.telefone || os.lojas?.contato_local || '').replace(/\D/g, '');
     const numeroWhatsApp =
@@ -203,16 +209,33 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({ os, onCl
   };
 
   const handlePdfOuCompartilharArquivo = async (compartilharNoCelular: boolean) => {
-    if (!areaImpressaoRef.current) return;
+    if (somenteVisualizacao || !areaImpressaoRef.current) return;
     setGerandoPdf(true);
 
     try {
-      // Se a assinatura ainda não estiver em Base64, força a conversão antes de gerar o PDF
+      // Garante assinatura convertida em Base64 antes de capturar
       if (os.assinatura_url && (!assinaturaBase64 || !assinaturaBase64.startsWith('data:'))) {
         const b64 = await carregarImagemComoBase64Seguro(os.assinatura_url);
         if (b64) {
           setAssinaturaBase64(b64);
           await new Promise((r) => setTimeout(r, 200));
+        } else if (imgAssinaturaRef.current && imgAssinaturaRef.current.complete) {
+          // Captura direta do elemento img já carregado na tela
+          try {
+            const c = document.createElement('canvas');
+            c.width = imgAssinaturaRef.current.naturalWidth || 300;
+            c.height = imgAssinaturaRef.current.naturalHeight || 120;
+            const ctx = c.getContext('2d');
+            if (ctx) {
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(0, 0, c.width, c.height);
+              ctx.drawImage(imgAssinaturaRef.current, 0, 0, c.width, c.height);
+              setAssinaturaBase64(c.toDataURL('image/png'));
+              await new Promise((r) => setTimeout(r, 150));
+            }
+          } catch {
+            // ignora se tainted
+          }
         }
       }
 
@@ -268,41 +291,52 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({ os, onCl
         <div className="bg-slate-900 text-white px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div>
             <span className="text-[11px] uppercase tracking-wider text-blue-400 font-bold">
-              Comprovante Oficial de Atendimento
+              {somenteVisualizacao
+                ? 'Visualização de Ordem de Serviço (Somente Leitura)'
+                : 'Comprovante Oficial de Atendimento'}
             </span>
             <h2 className="text-base font-extrabold">{codigoExibido}</h2>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={handleAbrirWhatsAppDireto}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold transition shadow"
-            >
-              <MessageCircle className="w-4 h-4" />
-              Enviar Mensagem
-            </button>
+            {somenteVisualizacao ? (
+              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold border border-slate-700">
+                <Eye className="w-3.5 h-3.5 text-blue-400"/>
+                Modo Consulta
+              </span>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={handleAbrirWhatsAppDireto}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold transition shadow"
+                >
+                  <MessageCircle className="w-4 h-4"/>
+                  Enviar Mensagem
+                </button>
 
-            <button
-              type="button"
-              onClick={() => handlePdfOuCompartilharArquivo(true)}
-              disabled={gerandoPdf}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-extrabold transition shadow"
-            >
-              <Share2 className="w-4 h-4" />
-              {gerandoPdf ? 'Gerando PDF...' : 'Enviar PDF'}
-            </button>
+                <button
+                  type="button"
+                  onClick={() => handlePdfOuCompartilharArquivo(true)}
+                  disabled={gerandoPdf}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-extrabold transition shadow"
+                >
+                  <Share2 className="w-4 h-4"/>
+                  {gerandoPdf ? 'Gerando PDF...' : 'Enviar PDF'}
+                </button>
 
-            <button
-              type="button"
-              onClick={() => handlePdfOuCompartilharArquivo(false)}
-              disabled={gerandoPdf}
-              title="Baixar arquivo PDF"
-              className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 disabled:opacity-60 text-white text-xs font-bold transition"
-            >
-              <FileDown className="w-4 h-4" />
-              <span className="hidden sm:inline">Baixar PDF</span>
-            </button>
+                <button
+                  type="button"
+                  onClick={() => handlePdfOuCompartilharArquivo(false)}
+                  disabled={gerandoPdf}
+                  title="Baixar arquivo PDF"
+                  className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 disabled:opacity-60 text-white text-xs font-bold transition"
+                >
+                  <FileDown className="w-4 h-4"/>
+                  <span className="hidden sm:inline">Baixar PDF</span>
+                </button>
+              </>
+            )}
 
             <button
               type="button"
@@ -310,12 +344,12 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({ os, onCl
               className="p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-xl transition"
               title="Fechar"
             >
-              <X className="w-5 h-5" />
+              <X className="w-5 h-5"/>
             </button>
           </div>
         </div>
 
-        {/* Documento formatado para visualização e geração do PDF */}
+        {/* Documento formatado */}
         <div className="overflow-y-auto flex-1 bg-white">
           <div ref={areaImpressaoRef} className="p-6 space-y-5 text-slate-800 bg-white">
             {/* Cabeçalho da OS */}
@@ -342,7 +376,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({ os, onCl
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-50 p-4 rounded-xl border border-slate-200 text-xs">
               <div className="space-y-1">
                 <p className="font-extrabold uppercase text-slate-500 flex items-center gap-1">
-                  <Building2 className="w-3.5 h-3.5 text-blue-600" /> Dados do Cliente
+                  <Building2 className="w-3.5 h-3.5 text-blue-600"/> Dados do Cliente
                 </p>
                 <p className="font-bold text-sm text-slate-900">{os.lojas?.nome}</p>
                 {os.lojas?.cnpj_cpf && (
@@ -390,11 +424,11 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({ os, onCl
               <span className="font-extrabold flex items-center gap-1.5">
                 {os.status === 'concluido' ? (
                   <>
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600" /> STATUS: CONCLUÍDO
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600"/> STATUS: CONCLUÍDO
                   </>
                 ) : (
                   <>
-                    <Clock className="w-4 h-4 text-red-600" /> STATUS: PENDENTE / RETORNO
+                    <Clock className="w-4 h-4 text-red-600"/> STATUS: PENDENTE / RETORNO
                   </>
                 )}
               </span>
@@ -416,9 +450,9 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({ os, onCl
                       className="flex items-center gap-2 p-2 rounded-lg border border-slate-200 text-xs"
                     >
                       {item.concluido ? (
-                        <CheckSquare className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <CheckSquare className="w-4 h-4 text-emerald-600 shrink-0"/>
                       ) : (
-                        <Square className="w-4 h-4 text-slate-400 shrink-0" />
+                        <Square className="w-4 h-4 text-slate-400 shrink-0"/>
                       )}
                       <span>{item.descricao}</span>
                     </div>
@@ -441,7 +475,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({ os, onCl
             {Array.isArray(os.pecas_usadas) && os.pecas_usadas.length > 0 && (
               <div className="space-y-1.5">
                 <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-600 flex items-center gap-1">
-                  <Package className="w-3.5 h-3.5 text-amber-600" /> Peças e Materiais Utilizados
+                  <Package className="w-3.5 h-3.5 text-amber-600"/> Peças e Materiais Utilizados
                 </h3>
                 <div className="border rounded-xl overflow-hidden text-xs">
                   {os.pecas_usadas.map((p, idx) => (
@@ -461,7 +495,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({ os, onCl
             {(fotosAntes.length > 0 || fotosDepois.length > 0) && (
               <div className="space-y-2">
                 <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-600 flex items-center gap-1">
-                  <Camera className="w-3.5 h-3.5 text-purple-600" /> Registro Fotográfico
+                  <Camera className="w-3.5 h-3.5 text-purple-600"/> Registro Fotográfico
                 </h3>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                   {[...fotosAntes, ...fotosDepois].map((foto) => (
@@ -487,7 +521,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({ os, onCl
             <div className="pt-3 border-t border-slate-300 grid grid-cols-1 sm:grid-cols-2 gap-4 items-center text-xs">
               <div className="space-y-1">
                 <p className="font-extrabold uppercase text-slate-500 flex items-center gap-1">
-                  <UserCheck className="w-3.5 h-3.5 text-emerald-600" /> Validação do Cliente
+                  <UserCheck className="w-3.5 h-3.5 text-emerald-600"/> Validação do Cliente
                 </p>
                 <p>
                   <strong>Recebido por:</strong> {os.assinante_nome}
@@ -501,6 +535,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({ os, onCl
                 {os.assinatura_url ? (
                   <div className="inline-block border border-slate-300 rounded-xl p-2 bg-white">
                     <img
+                      ref={imgAssinaturaRef}
                       src={assinaturaBase64 || os.assinatura_url}
                       alt="Assinatura do responsável"
                       className="h-16 mx-auto object-contain"

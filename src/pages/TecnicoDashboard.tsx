@@ -22,6 +22,7 @@ import {
   ChevronDown,
   ChevronUp,
   Pencil,
+  Eye,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -36,6 +37,10 @@ import {
 import { SERVICO_LABELS, dataUrlToBlob, formatarDataHora } from '../lib/utils';
 import { SignaturePad } from '../components/shared/SignaturePad';
 import { ModalEditarOS, OrdemServicoEditavel } from '../components/shared/ModalEditarOS';
+import {
+  ModalComprovanteOS,
+  OrdemServicoComprovante,
+} from '../components/shared/ModalComprovanteOS';
 
 interface LojaSetor {
   id: string;
@@ -95,9 +100,10 @@ export const TecnicoDashboard: React.FC = () => {
   const [catalogoInsumos, setCatalogoInsumos] = useState<InsumoCatalogo[]>(INSUMOS_FALLBACK);
   const [categoriaInsumoFiltro, setCategoriaInsumoFiltro] = useState<string>('Todas');
 
-  // OS anteriores para edição
+  // OS anteriores para edição e visualização
   const [ordensAnteriores, setOrdensAnteriores] = useState<OrdemServicoEditavel[]>([]);
   const [osParaEditar, setOsParaEditar] = useState<OrdemServicoEditavel | null>(null);
+  const [osParaVisualizar, setOsParaVisualizar] = useState<OrdemServicoComprovante | null>(null);
 
   // Seleção e cadastro de Cliente / Loja
   const [buscaLoja, setBuscaLoja] = useState('');
@@ -219,7 +225,7 @@ export const TecnicoDashboard: React.FC = () => {
         .order('nome'),
       supabase
         .from('ordens_servico')
-        .select('*, lojas(*), perfis(*), os_fotos(*)')
+        .select('*, lojas(*), perfis(*), os_fotos(*), loja_setores(nome), loja_aparelhos(nome, marca_modelo, quantidade)')
         .order('criado_em', { ascending: false })
         .limit(30),
     ]);
@@ -241,7 +247,7 @@ export const TecnicoDashboard: React.FC = () => {
       supabase.from('loja_aparelhos').select('*').eq('loja_id', lojaId).order('nome'),
       supabase
         .from('ordens_servico')
-        .select('*, lojas(*), perfis(*), os_fotos(*)')
+        .select('*, lojas(*), perfis(*), os_fotos(*), loja_setores(nome), loja_aparelhos(nome, marca_modelo, quantidade)')
         .eq('loja_id', lojaId)
         .order('criado_em', { ascending: false })
         .limit(20),
@@ -782,12 +788,12 @@ export const TecnicoDashboard: React.FC = () => {
               )}
             </section>
 
-            {/* Bloco para editar Ordens de Serviço antigas na tela inicial */}
+            {/* Bloco para visualizar e editar Ordens de Serviço antigas na tela inicial */}
             {ordensAnteriores.length > 0 && (
               <section className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3">
                 <h2 className="font-extrabold text-slate-900 text-sm flex items-center gap-2">
                   <FileText className="w-4 h-4 text-amber-600" /> Ordens de Serviço Enviadas
-                  (Editar)
+                  (Visualizar / Editar)
                 </h2>
                 <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto">
                   {ordensAnteriores.map((osItem) => (
@@ -806,13 +812,22 @@ export const TecnicoDashboard: React.FC = () => {
                           {SERVICO_LABELS[osItem.tipo_servico].label}
                         </p>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setOsParaEditar(osItem)}
-                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold shrink-0"
-                      >
-                        <Pencil className="w-3.5 h-3.5" /> Editar
-                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setOsParaVisualizar(osItem as OrdemServicoComprovante)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold"
+                        >
+                          <Eye className="w-3.5 h-3.5" /> Ver OS
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setOsParaEditar(osItem)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold"
+                        >
+                          <Pencil className="w-3.5 h-3.5" /> Editar
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -821,7 +836,7 @@ export const TecnicoDashboard: React.FC = () => {
           </>
         ) : (
           <form onSubmit={enviarRelatorio} className="space-y-5">
-            {/* Cabeçalho da Loja Selecionada + Botão Histórico com Edição */}
+            {/* Cabeçalho da Loja Selecionada + Botão Histórico com Visualização e Edição */}
             <div className="bg-blue-600 text-white rounded-2xl p-4 shadow-md space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div>
@@ -889,13 +904,22 @@ export const TecnicoDashboard: React.FC = () => {
                             <p className="text-[11px] text-slate-400">Técnico: {h.perfis.nome}</p>
                           )}
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => setOsParaEditar(h)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-[11px] shrink-0"
-                        >
-                          <Pencil className="w-3 h-3" /> Editar OS
-                        </button>
+                        <div className="flex flex-col sm:flex-row items-end sm:items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setOsParaVisualizar(h as OrdemServicoComprovante)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-blue-100 hover:bg-blue-200 text-blue-800 font-bold text-[11px]"
+                          >
+                            <Eye className="w-3 h-3" /> Ver OS
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setOsParaEditar(h)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-[11px]"
+                          >
+                            <Pencil className="w-3 h-3" /> Editar
+                          </button>
+                        </div>
                       </div>
                     ))
                   )}
@@ -1394,6 +1418,14 @@ export const TecnicoDashboard: React.FC = () => {
             carregarDadosIniciais();
             if (lojaSelecionada) carregarDetalhesDaLoja(lojaSelecionada.id);
           }}
+        />
+      )}
+
+      {osParaVisualizar && (
+        <ModalComprovanteOS
+          os={osParaVisualizar}
+          somenteVisualizacao={true}
+          onClose={() => setOsParaVisualizar(null)}
         />
       )}
     </div>
