@@ -90,6 +90,7 @@ export const ModalEditarOS: React.FC<ModalEditarOSProps> = ({ os, onClose, onSal
   const [novaAssinaturaDataUrl, setNovaAssinaturaDataUrl] = useState<string | null>(null);
 
   const [salvando, setSalvando] = useState(false);
+  const [excluindo, setExcluindo] = useState(false);
 
   useEffect(() => {
     const carregarAuxiliares = async () => {
@@ -163,6 +164,30 @@ export const ModalEditarOS: React.FC<ModalEditarOSProps> = ({ os, onClose, onSal
     const { error } = await supabase.from('os_fotos').delete().eq('id', foto.id);
     if (!error) {
       setFotosExistentes((prev) => prev.filter((f) => f.id !== foto.id));
+    }
+  };
+
+  const handleExcluirOS = async () => {
+    const confirmar = window.confirm(
+      `Tem certeza que deseja EXCLUIR permanentemente a ${codigoOS}? Essa ação não pode ser desfeita.`
+    );
+    if (!confirmar) return;
+
+    setExcluindo(true);
+    try {
+      // Remove registros de fotos vinculadas antes de apagar a OS
+      await supabase.from('os_fotos').delete().eq('os_id', os.id);
+
+      const { error } = await supabase.from('ordens_servico').delete().eq('id', os.id);
+      if (error) throw error;
+
+      onSalvo();
+      onClose();
+    } catch (err) {
+      console.error(err);
+      alert('Não foi possível excluir a Ordem de Serviço. Verifique suas permissões no banco.');
+    } finally {
+      setExcluindo(false);
     }
   };
 
@@ -248,7 +273,9 @@ export const ModalEditarOS: React.FC<ModalEditarOSProps> = ({ os, onClose, onSal
       onClose();
     } catch (err) {
       console.error(err);
-      alert('Erro ao salvar as alterações da Ordem de Serviço. Verifique se esse número já não está em uso.');
+      alert(
+        'Erro ao salvar as alterações da Ordem de Serviço. Verifique se esse número já não está em uso.'
+      );
     } finally {
       setSalvando(false);
     }
@@ -678,23 +705,35 @@ export const ModalEditarOS: React.FC<ModalEditarOSProps> = ({ os, onClose, onSal
             )}
           </div>
 
-          {/* Rodapé com botão Salvar */}
-          <div className="pt-2 flex items-center justify-end gap-2 border-t">
+          {/* Rodapé com botão Excluir OS, Cancelar e Salvar */}
+          <div className="pt-3 flex flex-wrap items-center justify-between gap-2 border-t">
             <button
               type="button"
-              onClick={onClose}
-              className="px-4 py-2.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold"
+              onClick={handleExcluirOS}
+              disabled={excluindo || salvando}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-extrabold disabled:opacity-60 transition"
             >
-              Cancelar
+              <Trash2 className="w-4 h-4" />
+              {excluindo ? 'Excluindo...' : 'Excluir OS'}
             </button>
-            <button
-              type="submit"
-              disabled={salvando}
-              className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-extrabold shadow"
-            >
-              <Save className="w-4 h-4" />
-              {salvando ? 'Salvando...' : 'Salvar Alterações na OS'}
-            </button>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="px-4 py-2.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={salvando || excluindo}
+                className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-extrabold shadow"
+              >
+                <Save className="w-4 h-4" />
+                {salvando ? 'Salvando...' : 'Salvar Alterações na OS'}
+              </button>
+            </div>
           </div>
         </form>
       </div>
