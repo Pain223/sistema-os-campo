@@ -1,5 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { Wrench, Lock, Mail, AlertCircle, Fingerprint, CheckCircle2 } from 'lucide-react';
+import {
+  Wrench,
+  Lock,
+  Mail,
+  AlertCircle,
+  Fingerprint,
+  CheckCircle2,
+  ArrowLeft,
+} from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
 const BIO_STORAGE_KEY = 'os_campo_biometria_v1';
@@ -31,10 +39,11 @@ function base64UrlParaBuffer(base64url: string): ArrayBuffer {
 }
 
 export const Login: React.FC = () => {
+  const [modoRecuperacao, setModoRecuperacao] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [erro, setErro] = useState<string | null>(null);
-  const [avisoBio, setAvisoBio] = useState<string | null>(null);
+  const [avisoSucesso, setAvisoSucesso] = useState<string | null>(null);
   const [carregando, setCarregando] = useState(false);
 
   const [suportaBiometria, setSuportaBiometria] = useState(false);
@@ -117,7 +126,7 @@ export const Login: React.FC = () => {
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setErro(null);
-    setAvisoBio(null);
+    setAvisoSucesso(null);
     setCarregando(true);
 
     const { error } = await supabase.auth.signInWithPassword({
@@ -134,17 +143,43 @@ export const Login: React.FC = () => {
     if (ativarBiometriaNoLogin && suportaBiometria) {
       const ok = await registrarCredencialBiometrica(email, password);
       if (!ok) {
-        setAvisoBio('Login realizado, mas o sensor biométrico foi cancelado ou não autorizado.');
+        setAvisoSucesso('Login realizado, mas o sensor biométrico foi cancelado ou não autorizado.');
       }
     }
 
     setCarregando(false);
   };
 
+  const handleEnviarRecuperacao = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErro(null);
+    setAvisoSucesso(null);
+
+    if (!email.trim()) {
+      setErro('Digite o seu e-mail cadastrado para receber o link de redefinição.');
+      return;
+    }
+
+    setCarregando(true);
+    const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+      redirectTo: `${window.location.origin}/`,
+    });
+    setCarregando(false);
+
+    if (error) {
+      setErro(`Não foi possível enviar o e-mail: ${error.message}`);
+      return;
+    }
+
+    setAvisoSucesso(
+      'Link de redefinição enviado! Verifique sua caixa de entrada (e o Spam) e clique no link recebido.'
+    );
+  };
+
   const handleLoginBiometria = async () => {
     if (!biometriaSalva) return;
     setErro(null);
-    setAvisoBio(null);
+    setAvisoSucesso(null);
     setCarregando(true);
 
     try {
@@ -194,7 +229,7 @@ export const Login: React.FC = () => {
   const removerBiometriaSalva = () => {
     localStorage.removeItem(BIO_STORAGE_KEY);
     setBiometriaSalva(null);
-    setAvisoBio('Biometria removida deste aparelho.');
+    setAvisoSucesso('Biometria removida deste aparelho.');
   };
 
   return (
@@ -206,106 +241,167 @@ export const Login: React.FC = () => {
           </div>
           <h1 className="text-2xl font-extrabold text-slate-900">OS Campo</h1>
           <p className="text-sm text-slate-500">
-            Sistema Digital de Relatórios e Ordens de Serviço
+            {modoRecuperacao
+              ? 'Recuperação de Senha por E-mail'
+              : 'Sistema Digital de Relatórios e Ordens de Serviço'}
           </p>
         </div>
 
         {erro && (
-          <div className="flex items-center gap-2 bg-red-50 border border-red-200 text-red-700 text-xs p-3 rounded-xl">
-            <AlertCircle className="w-4 h-4 shrink-0" />
+          <div className="flex items-start gap-2 bg-red-50 border border-red-200 text-red-700 text-xs p-3 rounded-xl">
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>{erro}</span>
           </div>
         )}
 
-        {avisoBio && (
-          <div className="flex items-center gap-2 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs p-3 rounded-xl">
-            <CheckCircle2 className="w-4 h-4 shrink-0" />
-            <span>{avisoBio}</span>
+        {avisoSucesso && (
+          <div className="flex items-start gap-2 bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs p-3 rounded-xl">
+            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{avisoSucesso}</span>
           </div>
         )}
 
-        {suportaBiometria && biometriaSalva && (
-          <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+        {modoRecuperacao ? (
+          <form onSubmit={handleEnviarRecuperacao} className="space-y-4">
+            <div>
+              <label className="block text-xs font-bold uppercase text-slate-600 mb-1.5">
+                E-mail Cadastrado
+              </label>
+              <div className="relative">
+                <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="seu.email@empresa.com"
+                  className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
+                />
+              </div>
+              <p className="text-[11px] text-slate-400 mt-1.5">
+                Enviaremos um link seguro para você cadastrar uma nova senha.
+              </p>
+            </div>
+
+            <button
+              type="submit"
+              disabled={carregando}
+              className="w-full py-3 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-bold rounded-xl text-sm shadow-lg shadow-blue-600/20 transition"
+            >
+              {carregando ? 'Enviando link...' : 'Enviar Link de Recuperação'}
+            </button>
+
             <button
               type="button"
-              onClick={handleLoginBiometria}
-              disabled={carregando}
-              className="w-full py-3.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold rounded-xl text-sm shadow-lg shadow-emerald-600/20 flex items-center justify-center gap-2 transition"
+              onClick={() => {
+                setModoRecuperacao(false);
+                setErro(null);
+                setAvisoSucesso(null);
+              }}
+              className="w-full py-2 text-xs font-bold text-slate-600 hover:text-slate-900 flex items-center justify-center gap-1.5"
             >
-              <Fingerprint className="w-5 h-5" />
-              {carregando ? 'Validando biometria...' : 'Entrar com Digital / Face ID'}
+              <ArrowLeft className="w-3.5 h-3.5" /> Voltar para o Login
             </button>
-            <div className="flex items-center justify-between text-[11px] text-slate-500 px-1">
-              <span>Conta vinculada: {biometriaSalva.email}</span>
+          </form>
+        ) : (
+          <>
+            {suportaBiometria && biometriaSalva && (
+              <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+                <button
+                  type="button"
+                  onClick={handleLoginBiometria}
+                  disabled={carregando}
+                  className="w-full py-3.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-bold rounded-xl text-sm shadow-lg shadow-emerald-600/20 flex items-center justify-center gap-2 transition"
+                >
+                  <Fingerprint className="w-5 h-5" />
+                  {carregando ? 'Validando biometria...' : 'Entrar com Digital / Face ID'}
+                </button>
+                <div className="flex items-center justify-between text-[11px] text-slate-500 px-1">
+                  <span>Conta vinculada: {biometriaSalva.email}</span>
+                  <button
+                    type="button"
+                    onClick={removerBiometriaSalva}
+                    className="text-red-600 hover:underline font-semibold"
+                  >
+                    Desvincular
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <form onSubmit={handleLogin} className="space-y-4">
+              <div>
+                <label className="block text-xs font-bold uppercase text-slate-600 mb-1.5">
+                  E-mail de Acesso
+                </label>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="seu.email@empresa.com"
+                    className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="block text-xs font-bold uppercase text-slate-600">
+                    Senha
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setModoRecuperacao(true);
+                      setErro(null);
+                      setAvisoSucesso(null);
+                    }}
+                    className="text-xs font-bold text-blue-600 hover:underline"
+                  >
+                    Esqueci minha senha
+                  </button>
+                </div>
+                <div className="relative">
+                  <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+                  <input
+                    type="password"
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
+                  />
+                </div>
+              </div>
+
+              {suportaBiometria && !biometriaSalva && (
+                <label className="flex items-center gap-2.5 p-3 rounded-xl bg-blue-50/70 border border-blue-100 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={ativarBiometriaNoLogin}
+                    onChange={(e) => setAtivarBiometriaNoLogin(e.target.checked)}
+                    className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500"
+                  />
+                  <span className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
+                    <Fingerprint className="w-4 h-4 text-blue-600 shrink-0" />
+                    Ativar acesso por Digital / Face ID neste celular
+                  </span>
+                </label>
+              )}
+
               <button
-                type="button"
-                onClick={removerBiometriaSalva}
-                className="text-red-600 hover:underline font-semibold"
+                type="submit"
+                disabled={carregando}
+                className="w-full py-3 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-bold rounded-xl text-sm shadow-lg shadow-blue-600/20 transition"
               >
-                Desvincular
+                {carregando ? 'Entrando...' : 'Entrar no Sistema'}
               </button>
-            </div>
-          </div>
+            </form>
+          </>
         )}
-
-        <form onSubmit={handleLogin} className="space-y-4">
-          <div>
-            <label className="block text-xs font-bold uppercase text-slate-600 mb-1.5">
-              E-mail de Acesso
-            </label>
-            <div className="relative">
-              <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="seu.email@empresa.com"
-                className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="block text-xs font-bold uppercase text-slate-600 mb-1.5">
-              Senha
-            </label>
-            <div className="relative">
-              <Lock className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-              <input
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-300 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 outline-none"
-              />
-            </div>
-          </div>
-
-          {suportaBiometria && !biometriaSalva && (
-            <label className="flex items-center gap-2.5 p-3 rounded-xl bg-blue-50/70 border border-blue-100 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={ativarBiometriaNoLogin}
-                onChange={(e) => setAtivarBiometriaNoLogin(e.target.checked)}
-                className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500"
-              />
-              <span className="text-xs font-semibold text-slate-700 flex items-center gap-1.5">
-                <Fingerprint className="w-4 h-4 text-blue-600 shrink-0" />
-                Ativar acesso por Digital / Face ID neste celular
-              </span>
-            </label>
-          )}
-
-          <button
-            type="submit"
-            disabled={carregando}
-            className="w-full py-3 bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white font-bold rounded-xl text-sm shadow-lg shadow-blue-600/20 transition"
-          >
-            {carregando ? 'Entrando...' : 'Entrar no Sistema'}
-          </button>
-        </form>
       </div>
     </div>
   );
