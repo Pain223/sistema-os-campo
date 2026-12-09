@@ -48,6 +48,7 @@ interface LojaAparelho {
   setor_id?: string | null;
   nome: string;
   marca_modelo?: string | null;
+  quantidade: number;
   numero_serie?: string | null;
   patrimonio?: string | null;
 }
@@ -116,7 +117,7 @@ export const TecnicoDashboard: React.FC = () => {
   const [novaLojaObs, setNovaLojaObs] = useState('');
   const [removendoLojaId, setRemovendoLojaId] = useState<string | null>(null);
 
-  // Setores, Aparelhos e Histórico da Loja Selecionada
+  // Setores, Equipamentos e Histórico da Loja Selecionada
   const [setoresLoja, setSetoresLoja] = useState<LojaSetor[]>([]);
   const [aparelhosLoja, setAparelhosLoja] = useState<LojaAparelho[]>([]);
   const [historicoLoja, setHistoricoLoja] = useState<HistoricoOSResumo[]>([]);
@@ -124,12 +125,13 @@ export const TecnicoDashboard: React.FC = () => {
   const [aparelhoSelecionadoId, setAparelhoSelecionadoId] = useState<string>('');
   const [mostrarHistorico, setMostrarHistorico] = useState(false);
 
-  // Cadastro rápido de Setor / Aparelho em campo
+  // Cadastro rápido de Setor / Equipamento em campo
   const [mostraNovoSetor, setMostraNovoSetor] = useState(false);
   const [novoSetorNome, setNovoSetorNome] = useState('');
   const [mostraNovoAparelho, setMostraNovoAparelho] = useState(false);
   const [novoAparelhoNome, setNovoAparelhoNome] = useState('');
   const [novoAparelhoModelo, setNovoAparelhoModelo] = useState('');
+  const [novoAparelhoQtd, setNovoAparelhoQtd] = useState<number>(1);
   const [novoAparelhoSerie, setNovoAparelhoSerie] = useState('');
 
   // Campos da Ordem de Serviço
@@ -163,7 +165,7 @@ export const TecnicoDashboard: React.FC = () => {
     };
   }, []);
 
-  // Transmissão automática de GPS em tempo real para o painel administrativo
+  // Transmissão automática de GPS em tempo real
   useEffect(() => {
     if (!perfil?.id || !('geolocation' in navigator)) {
       setGpsAtivo('negado');
@@ -176,7 +178,6 @@ export const TecnicoDashboard: React.FC = () => {
       async (pos) => {
         setGpsAtivo('ativo');
         const agora = Date.now();
-        // Envia atualização a cada 15 segundos para economizar bateria e dados móveis
         if (agora - ultimoEnvio < 15000) return;
         ultimoEnvio = agora;
 
@@ -231,7 +232,6 @@ export const TecnicoDashboard: React.FC = () => {
     carregarDadosIniciais();
   }, []);
 
-  // Carrega setores, aparelhos e histórico anterior sempre que uma loja é selecionada
   const carregarDetalhesDaLoja = async (lojaId: string) => {
     const [{ data: setData }, { data: apData }, { data: histData }] = await Promise.all([
       supabase.from('loja_setores').select('*').eq('loja_id', lojaId).order('nome'),
@@ -383,6 +383,7 @@ export const TecnicoDashboard: React.FC = () => {
         setor_id: setorSelecionadoId || null,
         nome: novoAparelhoNome.trim(),
         marca_modelo: novoAparelhoModelo.trim() || null,
+        quantidade: Math.max(1, Number(novoAparelhoQtd) || 1),
         numero_serie: novoAparelhoSerie.trim() || null,
       })
       .select()
@@ -394,8 +395,23 @@ export const TecnicoDashboard: React.FC = () => {
       setAparelhoSelecionadoId(novo.id);
       setNovoAparelhoNome('');
       setNovoAparelhoModelo('');
+      setNovoAparelhoQtd(1);
       setNovoAparelhoSerie('');
       setMostraNovoAparelho(false);
+    }
+  };
+
+  const alterarQuantidadeAparelhoCampo = async (ap: LojaAparelho, delta: number) => {
+    const novaQtd = Math.max(1, (ap.quantidade || 1) + delta);
+    const { error } = await supabase
+      .from('loja_aparelhos')
+      .update({ quantidade: novaQtd })
+      .eq('id', ap.id);
+
+    if (!error) {
+      setAparelhosLoja((prev) =>
+        prev.map((item) => (item.id === ap.id ? { ...item, quantidade: novaQtd } : item))
+      );
     }
   };
 
@@ -806,7 +822,7 @@ export const TecnicoDashboard: React.FC = () => {
                 <div className="bg-white text-slate-800 rounded-xl p-3 space-y-2.5 max-h-60 overflow-y-auto">
                   {historicoFiltrado.length === 0 ? (
                     <p className="text-xs text-slate-400 text-center py-2">
-                      Nenhuma OS anterior para este aparelho específico.
+                      Nenhuma OS anterior para este equipamento específico.
                     </p>
                   ) : (
                     historicoFiltrado.map((h) => (
@@ -834,10 +850,10 @@ export const TecnicoDashboard: React.FC = () => {
               )}
             </div>
 
-            {/* Bloco Setor e Aparelho / Equipamento */}
+            {/* Bloco Setor e Equipamentos da Unidade (Quantidade + Modelo) */}
             <section className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3.5">
               <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-                1. Setor e Aparelho Atendido (Opcional)
+                1. Setor e Equipamentos da Unidade
               </h3>
 
               {/* Seleção ou criação rápida de Setor */}
@@ -888,41 +904,52 @@ export const TecnicoDashboard: React.FC = () => {
                 )}
               </div>
 
-              {/* Seleção ou criação rápida de Aparelho */}
+              {/* Seleção ou criação rápida de Equipamento (com Quantidade e Modelo) */}
               <div className="space-y-2 pt-1">
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-bold text-slate-700 flex items-center gap-1">
-                    <Cpu className="w-3.5 h-3.5 text-emerald-600" /> Aparelho / Equipamento
+                    <Cpu className="w-3.5 h-3.5 text-emerald-600" /> Equipamento Atendido
                   </label>
                   <button
                     type="button"
                     onClick={() => setMostraNovoAparelho((v) => !v)}
                     className="text-[11px] font-bold text-emerald-700 hover:underline"
                   >
-                    {mostraNovoAparelho ? 'Fechar' : '+ Novo Aparelho'}
+                    {mostraNovoAparelho ? 'Fechar' : '+ Cadastrar Equipamento'}
                   </button>
                 </div>
 
                 {mostraNovoAparelho ? (
                   <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                    <input
-                      type="text"
-                      placeholder="Nome do aparelho (ex.: Terminal PDV 02) *"
-                      value={novoAparelhoNome}
-                      onChange={(e) => setNovoAparelhoNome(e.target.value)}
-                      className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white"
-                    />
+                    <div className="grid grid-cols-12 gap-2">
+                      <input
+                        type="text"
+                        placeholder="Equipamento (ex.: PDV, Ar-Cond.) *"
+                        value={novoAparelhoNome}
+                        onChange={(e) => setNovoAparelhoNome(e.target.value)}
+                        className="col-span-8 px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white"
+                      />
+                      <input
+                        type="number"
+                        min={1}
+                        placeholder="Qtd"
+                        title="Quantidade"
+                        value={novoAparelhoQtd}
+                        onChange={(e) => setNovoAparelhoQtd(Number(e.target.value))}
+                        className="col-span-4 px-2 py-2 rounded-lg border border-slate-300 text-xs bg-white text-center font-bold"
+                      />
+                    </div>
                     <div className="grid grid-cols-2 gap-2">
                       <input
                         type="text"
-                        placeholder="Marca / Modelo"
+                        placeholder="Marca / Modelo *"
                         value={novoAparelhoModelo}
                         onChange={(e) => setNovoAparelhoModelo(e.target.value)}
                         className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white"
                       />
                       <input
                         type="text"
-                        placeholder="Nº de Série"
+                        placeholder="Nº de Série (opcional)"
                         value={novoAparelhoSerie}
                         onChange={(e) => setNovoAparelhoSerie(e.target.value)}
                         className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white"
@@ -933,24 +960,69 @@ export const TecnicoDashboard: React.FC = () => {
                       onClick={criarAparelhoRapido}
                       className="w-full py-2 bg-emerald-600 text-white text-xs font-bold rounded-lg"
                     >
-                      Cadastrar e Selecionar Aparelho
+                      Cadastrar e Selecionar Equipamento
                     </button>
                   </div>
                 ) : (
-                  <select
-                    value={aparelhoSelecionadoId}
-                    onChange={(e) => setAparelhoSelecionadoId(e.target.value)}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"
-                  >
-                    <option value="">Selecione o aparelho (opcional)</option>
-                    {aparelhosFiltradosPorSetor.map((ap) => (
-                      <option key={ap.id} value={ap.id}>
-                        {ap.nome}
-                        {ap.marca_modelo ? ` — ${ap.marca_modelo}` : ''}
-                        {ap.numero_serie ? ` (S/N: ${ap.numero_serie})` : ''}
-                      </option>
-                    ))}
-                  </select>
+                  <>
+                    <select
+                      value={aparelhoSelecionadoId}
+                      onChange={(e) => setAparelhoSelecionadoId(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"
+                    >
+                      <option value="">Selecione o equipamento atendido (opcional)</option>
+                      {aparelhosFiltradosPorSetor.map((ap) => (
+                        <option key={ap.id} value={ap.id}>
+                          ({ap.quantidade || 1}x) {ap.nome}
+                          {ap.marca_modelo ? ` — ${ap.marca_modelo}` : ''}
+                          {ap.numero_serie ? ` (S/N: ${ap.numero_serie})` : ''}
+                        </option>
+                      ))}
+                    </select>
+
+                    {aparelhosLoja.length > 0 && (
+                      <div className="mt-2 p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                        <p className="text-[11px] font-extrabold uppercase text-slate-500">
+                          Inventário Cadastrado na Unidade (
+                          {aparelhosLoja.reduce((acc, a) => acc + (a.quantidade || 1), 0)} un.)
+                        </p>
+                        <div className="divide-y divide-slate-200">
+                          {aparelhosLoja.map((ap) => (
+                            <div
+                              key={ap.id}
+                              className="py-1.5 flex items-center justify-between gap-2 text-xs"
+                            >
+                              <div>
+                                <span className="font-extrabold text-emerald-700 mr-1.5">
+                                  {ap.quantidade || 1}x
+                                </span>
+                                <span className="font-bold text-slate-800">{ap.nome}</span>
+                                {ap.marca_modelo && (
+                                  <span className="text-slate-500"> • {ap.marca_modelo}</span>
+                                )}
+                              </div>
+                              <div className="flex items-center gap-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => alterarQuantidadeAparelhoCampo(ap, -1)}
+                                  className="w-6 h-6 rounded bg-white border border-slate-300 font-bold text-slate-700"
+                                >
+                                  -
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => alterarQuantidadeAparelhoCampo(ap, 1)}
+                                  className="w-6 h-6 rounded bg-white border border-slate-300 font-bold text-slate-700"
+                                >
+                                  +
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             </section>
@@ -1063,7 +1135,6 @@ export const TecnicoDashboard: React.FC = () => {
                 <Package className="w-4 h-4 text-amber-600" /> 5. Peças e Materiais Utilizados
               </h3>
 
-              {/* Filtro por categoria de insumos */}
               <div className="flex gap-1.5 overflow-x-auto pb-1">
                 {categoriasInsumos.map((cat) => (
                   <button
