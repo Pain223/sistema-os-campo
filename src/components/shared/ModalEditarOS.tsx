@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   Clock,
   Package,
+  Hash,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import {
@@ -57,6 +58,10 @@ export const ModalEditarOS: React.FC<ModalEditarOSProps> = ({ os, onClose, onSal
   const [setores, setSetores] = useState<LojaSetor[]>([]);
   const [aparelhos, setAparelhos] = useState<LojaAparelho[]>([]);
 
+  const codigoInicial = os.codigo_os || `OS-${String(os.numero_os).padStart(4, '0')}`;
+  const [codigoOS, setCodigoOS] = useState<string>(codigoInicial);
+  const [numeroOS, setNumeroOS] = useState<string>(String(os.numero_os || 1));
+
   const [lojaId, setLojaId] = useState<string>(os.loja_id);
   const [setorId, setSetorId] = useState<string>(os.setor_id || '');
   const [aparelhoId, setAparelhoId] = useState<string>(os.aparelho_id || '');
@@ -86,8 +91,6 @@ export const ModalEditarOS: React.FC<ModalEditarOSProps> = ({ os, onClose, onSal
 
   const [salvando, setSalvando] = useState(false);
 
-  const codigoFormatado = os.codigo_os || `OS-${String(os.numero_os).padStart(4, '0')}`;
-
   useEffect(() => {
     const carregarAuxiliares = async () => {
       const [{ data: lojasData }, { data: setData }, { data: apData }] = await Promise.all([
@@ -104,6 +107,14 @@ export const ModalEditarOS: React.FC<ModalEditarOSProps> = ({ os, onClose, onSal
     };
     carregarAuxiliares();
   }, []);
+
+  const handleNumeroChange = (valor: string) => {
+    setNumeroOS(valor);
+    const num = parseInt(valor, 10);
+    if (!isNaN(num) && num > 0) {
+      setCodigoOS(`OS-${String(num).padStart(4, '0')}`);
+    }
+  };
 
   const toggleChecklist = (idx: number) => {
     setChecklist((prev) =>
@@ -161,6 +172,10 @@ export const ModalEditarOS: React.FC<ModalEditarOSProps> = ({ os, onClose, onSal
       alert('O relatório descritivo não pode ficar vazio.');
       return;
     }
+    if (!codigoOS.trim()) {
+      alert('Informe o número ou código da Ordem de Serviço.');
+      return;
+    }
 
     setSalvando(true);
     try {
@@ -181,9 +196,13 @@ export const ModalEditarOS: React.FC<ModalEditarOSProps> = ({ os, onClose, onSal
         }
       }
 
+      const numeroInt = parseInt(numeroOS, 10);
+
       const { error: updErr } = await supabase
         .from('ordens_servico')
         .update({
+          numero_os: !isNaN(numeroInt) && numeroInt > 0 ? numeroInt : os.numero_os,
+          codigo_os: codigoOS.trim(),
           loja_id: lojaId,
           setor_id: setorId || null,
           aparelho_id: aparelhoId || null,
@@ -229,7 +248,7 @@ export const ModalEditarOS: React.FC<ModalEditarOSProps> = ({ os, onClose, onSal
       onClose();
     } catch (err) {
       console.error(err);
-      alert('Erro ao salvar as alterações da Ordem de Serviço.');
+      alert('Erro ao salvar as alterações da Ordem de Serviço. Verifique se esse número já não está em uso.');
     } finally {
       setSalvando(false);
     }
@@ -247,7 +266,7 @@ export const ModalEditarOS: React.FC<ModalEditarOSProps> = ({ os, onClose, onSal
             <span className="text-[11px] uppercase tracking-wider text-blue-400 font-bold">
               Edição Completa de Ordem de Serviço
             </span>
-            <h2 className="text-lg font-extrabold">Editar {codigoFormatado}</h2>
+            <h2 className="text-lg font-extrabold">Editar {codigoOS}</h2>
           </div>
           <button
             type="button"
@@ -260,6 +279,41 @@ export const ModalEditarOS: React.FC<ModalEditarOSProps> = ({ os, onClose, onSal
 
         {/* Corpo com scroll */}
         <form onSubmit={salvarAlteracoes} className="p-5 space-y-5 overflow-y-auto flex-1">
+          {/* 0. Número / Código da OS */}
+          <div className="space-y-2.5 bg-blue-50/70 p-4 rounded-xl border border-blue-200">
+            <h3 className="text-xs font-extrabold uppercase text-blue-900 flex items-center gap-1.5">
+              <Hash className="w-3.5 h-3.5 text-blue-600" /> Número e Código da Ordem de Serviço
+            </h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                  Número Sequencial
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  required
+                  value={numeroOS}
+                  onChange={(e) => handleNumeroChange(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-bold bg-white"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">
+                  Código Exibido na OS / PDF
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Ex.: OS-0001"
+                  value={codigoOS}
+                  onChange={(e) => setCodigoOS(e.target.value)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm font-extrabold text-blue-700 bg-white"
+                />
+              </div>
+            </div>
+          </div>
+
           {/* 1. Cliente / Setor / Equipamento */}
           <div className="space-y-3 bg-slate-50 p-4 rounded-xl border border-slate-200">
             <h3 className="text-xs font-extrabold uppercase text-slate-600">
