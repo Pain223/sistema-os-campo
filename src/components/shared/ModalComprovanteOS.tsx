@@ -11,8 +11,9 @@ import {
   Camera,
   Building2,
   UserCheck,
-  Printer,
 } from 'lucide-react';
+// @ts-ignore
+import html2pdf from 'html2pdf.js';
 import { OrdemServico, OSFoto, Loja } from '../../types/database';
 import { SERVICO_LABELS, formatarDataHora, calcularDuracao } from '../../lib/utils';
 
@@ -44,129 +45,198 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({ os, onCl
   const fotosAntes = (os.os_fotos || []).filter((f) => f.tipo === 'antes');
   const fotosDepois = (os.os_fotos || []).filter((f) => f.tipo === 'depois');
 
-  // Exportar / Imprimir PDF limpo da Ordem de Serviço
-  const handleExportarPDF = () => {
-    setGerandoPdf(true);
-    const tituloOriginal = document.title;
-    document.title = `${codigoExibido} - ${os.lojas?.nome || 'Comprovante'}`;
+  // Monta a mensagem completa para o WhatsApp começando com *ORDEM DE SERVIÇO*
+  const montarMensagemWhatsApp = () => {
+    const linhas: string[] = [
+      '*ORDEM DE SERVIÇO*',
+      '',
+      `*Número:* ${codigoExibido}`,
+      `*Cliente:* ${os.lojas?.nome || 'Não informado'}`,
+      `*Data:* ${formatarDataHora(os.criado_em)}`,
+      `*Serviço:* ${SERVICO_LABELS[os.tipo_servico].label}`,
+      `*Status:* ${os.status === 'concluido' ? 'Concluído ✅' : 'Pendente / Retorno ⚠️'}`,
+    ];
 
-    setTimeout(() => {
-      window.print();
-      document.title = tituloOriginal;
-      setGerandoPdf(false);
-    }, 150);
+    if (os.loja_setores?.nome) {
+      linhas.push(`*Setor:* ${os.loja_setores.nome}`);
+    }
+
+    if (os.loja_aparelhos?.nome) {
+      const modelo = os.loja_aparelhos.marca_modelo ? ` (${os.loja_aparelhos.marca_modelo})` : '';
+      linhas.push(
+        `*Equipamento:* ${os.loja_aparelhos.quantidade || 1}x ${os.loja_aparelhos.nome}${modelo}`
+      );
+    }
+
+    linhas.push('', '*Relatório Técnico:*', os.relatorio_texto);
+
+    if (Array.isArray(os.pecas_usadas) && os.pecas_usadas.length > 0) {
+      linhas.push('', '*Peças / Materiais Utilizados:*');
+      os.pecas_usadas.forEach((p) => {
+        linhas.push(`• ${p.quantidade}x ${p.nome}`);
+      });
+    }
+
+    if (os.status === 'pendente' && os.motivo_pendencia) {
+      linhas.push('', `*Motivo da Pendência:* ${os.motivo_pendencia}`);
+    }
+
+    linhas.push(
+      '',
+      `*Técnico:* ${os.perfis?.nome || 'Equipe Técnica'}`,
+      `*Recebido por:* ${os.assinante_nome} (${os.assinante_doc})`
+    );
+
+    return linhas.join('\n');
   };
 
-  // Compartilhar no WhatsApp com a mensagem "*ORDEM DE SERVIÇO*"
-  const handleEnviarWhatsAppCliente = () => {
-    const mensagemWhatsApp = '*ORDEM DE SERVIÇO*';
+  // Gera o arquivo .PDF diretamente e retorna o Blob/File
+  const gerarArquivoPDF = async (): Promise<File | null> => {
+    if (!areaImpressaoRef.current) return null;
 
-    const telefoneLimpo = (os.lojas?.telefone || os.lojas?.contato_local || '').replace(/\D/g, '');
-    const numeroWhatsApp =
-      telefoneLimpo.length >= 10
-        ? telefoneLimpo.startsWith('55')
-          ? telefoneLimpo
-          : `55${telefoneLimpo}`
-        : '';
+    const nomeArquivo = `${codigoExibido}_${(os.lojas?.nome || 'Cliente')
+      .replace(/[^a-zA-Z0-9_-]/g, '_')
+      .slice(0, 30)}.pdf`;
 
-    const urlWhatsApp = numeroWhatsApp
-      ? `https://wa.me/${numeroWhatsApp}?text=${encodeURIComponent(mensagemWhatsApp)}`
-      : `https://api.whatsapp.com/send?text=${encodeURIComponent(mensagemWhatsApp)}`;
+    const opcoes = {
+      margin: 8,
+      filename: nomeArquivo,
+      image: { type: 'jpeg' as const, quality: 0.95 },
+      html2canvas: { scale: 2, useCORS: true, logging: false },
+      jsPDF: { unit: 'mm' as const, format: 'a4' as const, orientation: 'portrait' as const },
+    };
 
-    window.open(urlWhatsApp, '_blank', 'noopener,noreferrer');
+    const worker = html2pdf().set(opcoes).from(areaImpressaoRef.current);
+    const pdfBlob: Blob = await worker.outputPdf('blob');
+    return new File([pdfBlob], nomeArquivo, { type: 'application/pdf' });
+  };
+
+  // Botão 1: Baixar PDF direto
+  const handleBaixarPDF = async () => {
+    setGerandoPdf(true);
+    try {
+      const arquivo = await gerarArquivoPDF();
+      if (!arquivo) return;
+
+      const url = URL.createObjectURL(arquivo);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = arquivo.name;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error(err);
+      window.print();
+    } finally {
+      setGerandoPdf(false);
+    }
+  };
+
+  // Botão 2: Baixa o PDF + Abre WhatsApp com a mensagem completa
+  const handleEnviarWhatsAppComPDF = async () => {
+    setGerandoPdf(true);
+    try {
+      const mensagem = montarMensagemWhatsApp();
+      const arquivoPdf = await gerarArquivoPDF();
+
+      // No celular (Android/iOS), tenta abrir compartilhamento direto com o PDF + Mensagem juntos
+      if (
+        arquivoPdf &&
+        navigator.canShare &&
+        navigator.canShare({ files: [arquivoPdf] })
+      ) {
+        await navigator.share({
+          title: `ORDEM DE SERVIÇO - ${codigoExibido}`,
+          text: mensagem,
+          files: [arquivoPdf],
+        });
+        return;
+      }
+
+      // No computador: baixa o PDF automaticamente para a pasta Downloads e abre o WhatsApp com o texto completo
+      if (arquivoPdf) {
+        const url = URL.createObjectURL(arquivoPdf);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = arquivoPdf.name;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+      }
+
+      const telefoneLimpo = (os.lojas?.telefone || os.lojas?.contato_local || '').replace(
+        /\D/g,
+        ''
+      );
+      const numeroWhatsApp =
+        telefoneLimpo.length >= 10
+          ? telefoneLimpo.startsWith('55')
+            ? telefoneLimpo
+            : `55${telefoneLimpo}`
+          : '';
+
+      const urlWhatsApp = numeroWhatsApp
+        ? `https://wa.me/${numeroWhatsApp}?text=${encodeURIComponent(mensagem)}`
+        : `https://api.whatsapp.com/send?text=${encodeURIComponent(mensagem)}`;
+
+      window.open(urlWhatsApp, '_blank', 'noopener,noreferrer');
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setGerandoPdf(false);
+    }
   };
 
   return (
-    <>
-      {/* Estilo exclusivo para impressão / Exportação em PDF */}
-      <style>{`
-        @media print {
-          body * {
-            visibility: hidden !important;
-          }
-          #area-impressao-os,
-          #area-impressao-os * {
-            visibility: visible !important;
-          }
-          #area-impressao-os {
-            position: absolute !important;
-            left: 0 !important;
-            top: 0 !important;
-            width: 100% !important;
-            background: #ffffff !important;
-            padding: 16px !important;
-            box-shadow: none !important;
-          }
-          .no-print {
-            display: none !important;
-          }
-        }
-      `}</style>
-
-      <div className="fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-        <div className="bg-white rounded-2xl max-w-3xl w-full max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
-          {/* Barra superior de ações (não sai no PDF) */}
-          <div className="no-print bg-slate-900 text-white px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
-            <div>
-              <span className="text-[11px] uppercase tracking-wider text-blue-400 font-bold">
-                Comprovante Oficial de Atendimento
-              </span>
-              <h2 className="text-base font-extrabold">{codigoExibido}</h2>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={handleExportarPDF}
-                disabled={gerandoPdf}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold transition shadow"
-              >
-                <FileDown className="w-4 h-4" />
-                {gerandoPdf ? 'Preparando PDF...' : 'Exportar PDF'}
-              </button>
-
-              <button
-                type="button"
-                onClick={handleEnviarWhatsAppCliente}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold transition shadow"
-              >
-                <MessageCircle className="w-4 h-4" />
-                Enviar no WhatsApp
-              </button>
-
-              <button
-                type="button"
-                onClick={onClose}
-                className="p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-xl transition"
-                title="Fechar"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+    <div className="fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+      <div className="bg-white rounded-2xl max-w-3xl w-full max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
+        {/* Barra superior de ações */}
+        <div className="bg-slate-900 text-white px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
+          <div>
+            <span className="text-[11px] uppercase tracking-wider text-blue-400 font-bold">
+              Comprovante Oficial de Atendimento
+            </span>
+            <h2 className="text-base font-extrabold">{codigoExibido}</h2>
           </div>
 
-          {/* Aviso rápido para envio do PDF junto no WhatsApp */}
-          <div className="no-print bg-emerald-50 border-b border-emerald-200 px-5 py-2 text-[11px] text-emerald-900 flex flex-wrap items-center justify-between gap-2">
-            <span>
-              <strong>Dica:</strong> Clique em <strong>Exportar PDF</strong> (Salvar como PDF) e
-              depois em <strong>Enviar no WhatsApp</strong> para anexar o arquivo junto com a
-              mensagem <strong>*ORDEM DE SERVIÇO*</strong>.
-            </span>
+          <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={handleExportarPDF}
-              className="inline-flex items-center gap-1 font-extrabold text-emerald-700 underline"
+              onClick={handleBaixarPDF}
+              disabled={gerandoPdf}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-extrabold transition shadow"
             >
-              <Printer className="w-3.5 h-3.5" /> Baixar PDF agora
+              <FileDown className="w-4 h-4" />
+              {gerandoPdf ? 'Gerando PDF...' : 'Baixar PDF'}
+            </button>
+
+            <button
+              type="button"
+              onClick={handleEnviarWhatsAppComPDF}
+              disabled={gerandoPdf}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-extrabold transition shadow"
+            >
+              <MessageCircle className="w-4 h-4" />
+              WhatsApp + PDF
+            </button>
+
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-xl transition"
+              title="Fechar"
+            >
+              <X className="w-5 h-5" />
             </button>
           </div>
+        </div>
 
-          {/* Documento formatado para visualização e PDF */}
-          <div
-            id="area-impressao-os"
-            ref={areaImpressaoRef}
-            className="p-6 space-y-5 overflow-y-auto flex-1 text-slate-800 bg-white"
-          >
+        {/* Documento formatado para visualização e geração do PDF */}
+        <div className="overflow-y-auto flex-1 bg-white">
+          <div ref={areaImpressaoRef} className="p-6 space-y-5 text-slate-800 bg-white">
             {/* Cabeçalho da OS */}
             <div className="border-b-2 border-slate-900 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
@@ -321,6 +391,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({ os, onCl
                       <img
                         src={foto.url_publica}
                         alt={foto.tipo}
+                        crossOrigin="anonymous"
                         className="w-full h-32 object-cover"
                       />
                       <span className="block py-1 text-[10px] font-extrabold uppercase text-slate-600">
@@ -352,6 +423,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({ os, onCl
                     <img
                       src={os.assinatura_url}
                       alt="Assinatura do responsável"
+                      crossOrigin="anonymous"
                       className="h-16 mx-auto"
                     />
                     <p className="text-[10px] text-slate-500 border-t border-slate-300 mt-1 pt-1">
@@ -366,6 +438,6 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({ os, onCl
           </div>
         </div>
       </div>
-    </>
+    </div>
   );
 };
