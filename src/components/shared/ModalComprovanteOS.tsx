@@ -11,6 +11,7 @@ import {
   Camera,
   Building2,
   UserCheck,
+  Share2,
 } from 'lucide-react';
 // @ts-ignore
 import html2pdf from 'html2pdf.js';
@@ -90,101 +91,77 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({ os, onCl
     return linhas.join('\n');
   };
 
-  // Gera o arquivo .PDF diretamente e retorna o Blob/File
-  const gerarArquivoPDF = async (): Promise<File | null> => {
-    if (!areaImpressaoRef.current) return null;
+  // Abre o WhatsApp IMEDIATAMENTE no clique (sem bloqueio de popup no celular)
+  const handleAbrirWhatsAppDireto = () => {
+    const mensagem = montarMensagemWhatsApp();
+    const telefoneLimpo = (os.lojas?.telefone || os.lojas?.contato_local || '').replace(/\D/g, '');
+    const numeroWhatsApp =
+      telefoneLimpo.length >= 10
+        ? telefoneLimpo.startsWith('55')
+          ? telefoneLimpo
+          : `55${telefoneLimpo}`
+        : '';
 
-    const nomeArquivo = `${codigoExibido}_${(os.lojas?.nome || 'Cliente')
-      .replace(/[^a-zA-Z0-9_-]/g, '_')
-      .slice(0, 30)}.pdf`;
+    const urlWhatsApp = numeroWhatsApp
+      ? `https://wa.me/${numeroWhatsApp}?text=${encodeURIComponent(mensagem)}`
+      : `https://api.whatsapp.com/send?text=${encodeURIComponent(mensagem)}`;
 
-    const opcoes = {
-      margin: 8,
-      filename: nomeArquivo,
-      image: { type: 'jpeg' as const, quality: 0.95 },
-      html2canvas: { scale: 2, useCORS: true, logging: false },
-      jsPDF: { unit: 'mm' as const, format: 'a4' as const, orientation: 'portrait' as const },
-    };
-
-    const worker = html2pdf().set(opcoes).from(areaImpressaoRef.current);
-    const pdfBlob: Blob = await worker.outputPdf('blob');
-    return new File([pdfBlob], nomeArquivo, { type: 'application/pdf' });
+    // No celular, usar location.href garante abertura direta do app WhatsApp
+    const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    if (isMobile) {
+      window.location.href = urlWhatsApp;
+    } else {
+      window.open(urlWhatsApp, '_blank', 'noopener,noreferrer');
+    }
   };
 
-  // Botão 1: Baixar PDF direto
-  const handleBaixarPDF = async () => {
+  // Gera o arquivo .PDF e compartilha (no celular) ou baixa (no PC)
+  const handlePdfOuCompartilharArquivo = async (compartilharNoCelular: boolean) => {
+    if (!areaImpressaoRef.current) return;
     setGerandoPdf(true);
-    try {
-      const arquivo = await gerarArquivoPDF();
-      if (!arquivo) return;
 
-      const url = URL.createObjectURL(arquivo);
+    try {
+      const nomeArquivo = `${codigoExibido}_${(os.lojas?.nome || 'Cliente')
+        .replace(/[^a-zA-Z0-9_-]/g, '_')
+        .slice(0, 30)}.pdf`;
+
+      const opcoes = {
+        margin: 8,
+        filename: nomeArquivo,
+        image: { type: 'jpeg' as const, quality: 0.95 },
+        html2canvas: { scale: 2, useCORS: true, allowTaint: true, logging: false },
+        jsPDF: { unit: 'mm' as const, format: 'a4' as const, orientation: 'portrait' as const },
+      };
+
+      const worker = html2pdf().set(opcoes).from(areaImpressaoRef.current);
+      const pdfBlob: Blob = await worker.outputPdf('blob');
+      const arquivoPdf = new File([pdfBlob], nomeArquivo, { type: 'application/pdf' });
+
+      if (
+        compartilharNoCelular &&
+        navigator.canShare &&
+        navigator.canShare({ files: [arquivoPdf] })
+      ) {
+        await navigator.share({
+          files: [arquivoPdf],
+          title: `ORDEM DE SERVIÇO - ${codigoExibido}`,
+        });
+        return;
+      }
+
+      // Download direto do PDF
+      const url = URL.createObjectURL(arquivoPdf);
       const link = document.createElement('a');
       link.href = url;
-      link.download = arquivo.name;
+      link.download = arquivoPdf.name;
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
       URL.revokeObjectURL(url);
     } catch (err) {
-      console.error(err);
+      console.error('Erro ao gerar PDF:', err);
+      alert('Não foi possível gerar o PDF automático neste navegador. Use a opção Imprimir/Salvar PDF.');
       window.print();
-    } finally {
-      setGerandoPdf(false);
-    }
-  };
-
-  // Botão 2: Baixa o PDF + Abre WhatsApp com a mensagem completa
-  const handleEnviarWhatsAppComPDF = async () => {
-    setGerandoPdf(true);
-    try {
-      const mensagem = montarMensagemWhatsApp();
-      const arquivoPdf = await gerarArquivoPDF();
-
-      // No celular (Android/iOS), tenta abrir compartilhamento direto com o PDF + Mensagem juntos
-      if (
-        arquivoPdf &&
-        navigator.canShare &&
-        navigator.canShare({ files: [arquivoPdf] })
-      ) {
-        await navigator.share({
-          title: `ORDEM DE SERVIÇO - ${codigoExibido}`,
-          text: mensagem,
-          files: [arquivoPdf],
-        });
-        return;
-      }
-
-      // No computador: baixa o PDF automaticamente para a pasta Downloads e abre o WhatsApp com o texto completo
-      if (arquivoPdf) {
-        const url = URL.createObjectURL(arquivoPdf);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = arquivoPdf.name;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        URL.revokeObjectURL(url);
-      }
-
-      const telefoneLimpo = (os.lojas?.telefone || os.lojas?.contato_local || '').replace(
-        /\D/g,
-        ''
-      );
-      const numeroWhatsApp =
-        telefoneLimpo.length >= 10
-          ? telefoneLimpo.startsWith('55')
-            ? telefoneLimpo
-            : `55${telefoneLimpo}`
-          : '';
-
-      const urlWhatsApp = numeroWhatsApp
-        ? `https://wa.me/${numeroWhatsApp}?text=${encodeURIComponent(mensagem)}`
-        : `https://api.whatsapp.com/send?text=${encodeURIComponent(mensagem)}`;
-
-      window.open(urlWhatsApp, '_blank', 'noopener,noreferrer');
-    } catch (err) {
-      console.error(err);
     } finally {
       setGerandoPdf(false);
     }
@@ -194,7 +171,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({ os, onCl
     <div className="fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
       <div className="bg-white rounded-2xl max-w-3xl w-full max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
         {/* Barra superior de ações */}
-        <div className="bg-slate-900 text-white px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="bg-slate-900 text-white px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div>
             <span className="text-[11px] uppercase tracking-wider text-blue-400 font-bold">
               Comprovante Oficial de Atendimento
@@ -202,25 +179,35 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({ os, onCl
             <h2 className="text-base font-extrabold">{codigoExibido}</h2>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={handleBaixarPDF}
-              disabled={gerandoPdf}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-extrabold transition shadow"
+              onClick={handleAbrirWhatsAppDireto}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold transition shadow"
             >
-              <FileDown className="w-4 h-4" />
-              {gerandoPdf ? 'Gerando PDF...' : 'Baixar PDF'}
+              <MessageCircle className="w-4 h-4" />
+              Enviar Mensagem
             </button>
 
             <button
               type="button"
-              onClick={handleEnviarWhatsAppComPDF}
+              onClick={() => handlePdfOuCompartilharArquivo(true)}
               disabled={gerandoPdf}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-extrabold transition shadow"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-extrabold transition shadow"
             >
-              <MessageCircle className="w-4 h-4" />
-              WhatsApp + PDF
+              <Share2 className="w-4 h-4" />
+              {gerandoPdf ? 'Gerando PDF...' : 'Enviar PDF'}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handlePdfOuCompartilharArquivo(false)}
+              disabled={gerandoPdf}
+              title="Baixar arquivo PDF"
+              className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 disabled:opacity-60 text-white text-xs font-bold transition"
+            >
+              <FileDown className="w-4 h-4" />
+              <span className="hidden sm:inline">Baixar PDF</span>
             </button>
 
             <button
