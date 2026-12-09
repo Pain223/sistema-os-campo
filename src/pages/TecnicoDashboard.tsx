@@ -15,6 +15,12 @@ import {
   Wifi,
   WifiOff,
   Trash2,
+  MapPin,
+  Cpu,
+  Layers,
+  History,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -26,16 +32,60 @@ import {
   PecaUtilizada,
   StatusOS,
 } from '../types/database';
-import { SERVICO_LABELS, dataUrlToBlob } from '../lib/utils';
+import { SERVICO_LABELS, dataUrlToBlob, formatarDataHora } from '../lib/utils';
 import { SignaturePad } from '../components/shared/SignaturePad';
 
-const INSUMOS_RAPIDOS = [
-  'Cabo de Rede (m)',
-  'Conector RJ45',
-  'Fonte 12V',
-  'Fita Isolante',
-  'Abraçadeira Nylon',
-  'Cabo Elétrico (m)',
+interface LojaSetor {
+  id: string;
+  loja_id: string;
+  nome: string;
+  descricao?: string | null;
+}
+
+interface LojaAparelho {
+  id: string;
+  loja_id: string;
+  setor_id?: string | null;
+  nome: string;
+  marca_modelo?: string | null;
+  numero_serie?: string | null;
+  patrimonio?: string | null;
+}
+
+interface InsumoCatalogo {
+  id: string;
+  nome: string;
+  categoria: string;
+  unidade: string;
+}
+
+interface HistoricoOSResumo {
+  id: string;
+  numero_os: number;
+  codigo_os?: string | null;
+  tipo_servico: TipoServico;
+  status: StatusOS;
+  relatorio_texto: string;
+  criado_em: string;
+  aparelho_id?: string | null;
+  setor_id?: string | null;
+  perfis?: { nome: string } | null;
+}
+
+const INSUMOS_FALLBACK: InsumoCatalogo[] = [
+  { id: 'fb-1', nome: 'Cabo de Rede Cat5e/Cat6 (m)', categoria: 'Rede e Dados', unidade: 'm' },
+  { id: 'fb-2', nome: 'Conector RJ45 Macho', categoria: 'Rede e Dados', unidade: 'un' },
+  { id: 'fb-3', nome: 'Patch Cord 1,5m / 2,5m', categoria: 'Rede e Dados', unidade: 'un' },
+  { id: 'fb-4', nome: 'Fonte 12V 2A / 5A', categoria: 'Elétrica e Energia', unidade: 'un' },
+  { id: 'fb-5', nome: 'Cabo Elétrico PP (m)', categoria: 'Elétrica e Energia', unidade: 'm' },
+  { id: 'fb-6', nome: 'Fita Isolante', categoria: 'Elétrica e Energia', unidade: 'un' },
+  {
+    id: 'fb-7',
+    nome: 'Abraçadeira Nylon (Enforca-gato)',
+    categoria: 'Fixação e Acabamento',
+    unidade: 'un',
+  },
+  { id: 'fb-8', nome: 'Canaleta PVC (m)', categoria: 'Fixação e Acabamento', unidade: 'm' },
 ];
 
 const FRASES_RAPIDAS = [
@@ -48,18 +98,41 @@ const FRASES_RAPIDAS = [
 export const TecnicoDashboard: React.FC = () => {
   const { perfil, signOut } = useAuth();
   const [online, setOnline] = useState(navigator.onLine);
+  const [gpsAtivo, setGpsAtivo] = useState<'aguardando' | 'ativo' | 'negado'>('aguardando');
 
   const [lojas, setLojas] = useState<Loja[]>([]);
   const [templates, setTemplates] = useState<ChecklistTemplate[]>([]);
+  const [catalogoInsumos, setCatalogoInsumos] = useState<InsumoCatalogo[]>(INSUMOS_FALLBACK);
+  const [categoriaInsumoFiltro, setCategoriaInsumoFiltro] = useState<string>('Todas');
 
+  // Seleção e cadastro de Cliente / Loja
   const [buscaLoja, setBuscaLoja] = useState('');
   const [lojaSelecionada, setLojaSelecionada] = useState<Loja | null>(null);
   const [mostraNovaLoja, setMostraNovaLoja] = useState(false);
   const [novaLojaNome, setNovaLojaNome] = useState('');
+  const [novaLojaCnpj, setNovaLojaCnpj] = useState('');
   const [novaLojaEndereco, setNovaLojaEndereco] = useState('');
-  const [novaLojaContato, setNovaLojaContato] = useState('');
+  const [novaLojaTelefone, setNovaLojaTelefone] = useState('');
+  const [novaLojaObs, setNovaLojaObs] = useState('');
   const [removendoLojaId, setRemovendoLojaId] = useState<string | null>(null);
 
+  // Setores, Aparelhos e Histórico da Loja Selecionada
+  const [setoresLoja, setSetoresLoja] = useState<LojaSetor[]>([]);
+  const [aparelhosLoja, setAparelhosLoja] = useState<LojaAparelho[]>([]);
+  const [historicoLoja, setHistoricoLoja] = useState<HistoricoOSResumo[]>([]);
+  const [setorSelecionadoId, setSetorSelecionadoId] = useState<string>('');
+  const [aparelhoSelecionadoId, setAparelhoSelecionadoId] = useState<string>('');
+  const [mostrarHistorico, setMostrarHistorico] = useState(false);
+
+  // Cadastro rápido de Setor / Aparelho em campo
+  const [mostraNovoSetor, setMostraNovoSetor] = useState(false);
+  const [novoSetorNome, setNovoSetorNome] = useState('');
+  const [mostraNovoAparelho, setMostraNovoAparelho] = useState(false);
+  const [novoAparelhoNome, setNovoAparelhoNome] = useState('');
+  const [novoAparelhoModelo, setNovoAparelhoModelo] = useState('');
+  const [novoAparelhoSerie, setNovoAparelhoSerie] = useState('');
+
+  // Campos da Ordem de Serviço
   const [inicioEm, setInicioEm] = useState<string>('');
   const [tipoServico, setTipoServico] = useState<TipoServico>('instalacao');
   const [checklist, setChecklist] = useState<ChecklistItemMarcado[]>([]);
@@ -76,8 +149,9 @@ export const TecnicoDashboard: React.FC = () => {
   const [assinaturaDataUrl, setAssinaturaDataUrl] = useState<string | null>(null);
 
   const [enviando, setEnviando] = useState(false);
-  const [sucessoMsg, setSucessoMsg] = useState(false);
+  const [codigoOsEnviada, setCodigoOsEnviada] = useState<string | null>(null);
 
+  // Monitorar status online/offline
   useEffect(() => {
     const handleOnline = () => setOnline(true);
     const handleOffline = () => setOnline(false);
@@ -89,18 +163,93 @@ export const TecnicoDashboard: React.FC = () => {
     };
   }, []);
 
+  // Transmissão automática de GPS em tempo real para o painel administrativo
+  useEffect(() => {
+    if (!perfil?.id || !('geolocation' in navigator)) {
+      setGpsAtivo('negado');
+      return;
+    }
+
+    let ultimoEnvio = 0;
+
+    const watchId = navigator.geolocation.watchPosition(
+      async (pos) => {
+        setGpsAtivo('ativo');
+        const agora = Date.now();
+        // Envia atualização a cada 15 segundos para economizar bateria e dados móveis
+        if (agora - ultimoEnvio < 15000) return;
+        ultimoEnvio = agora;
+
+        await supabase.from('tecnicos_localizacao').upsert(
+          {
+            tecnico_id: perfil.id,
+            latitude: pos.coords.latitude,
+            longitude: pos.coords.longitude,
+            precisao_metros: Math.round(pos.coords.accuracy),
+            em_atendimento: Boolean(lojaSelecionada),
+            loja_atual_nome: lojaSelecionada?.nome || null,
+            atualizado_em: new Date().toISOString(),
+          },
+          { onConflict: 'tecnico_id' }
+        );
+      },
+      () => {
+        setGpsAtivo('negado');
+      },
+      {
+        enableHighAccuracy: true,
+        maximumAge: 10000,
+        timeout: 15000,
+      }
+    );
+
+    return () => {
+      navigator.geolocation.clearWatch(watchId);
+    };
+  }, [perfil?.id, lojaSelecionada]);
+
   const carregarDadosIniciais = async () => {
-    const [{ data: lojasData }, { data: templatesData }] = await Promise.all([
-      supabase.from('lojas').select('*').order('nome'),
-      supabase.from('checklist_templates').select('*').eq('ativo', true).order('ordem'),
-    ]);
+    const [{ data: lojasData }, { data: templatesData }, { data: insumosData }] =
+      await Promise.all([
+        supabase.from('lojas').select('*').order('nome'),
+        supabase.from('checklist_templates').select('*').eq('ativo', true).order('ordem'),
+        supabase
+          .from('insumos_catalogo')
+          .select('id, nome, categoria, unidade')
+          .eq('ativo', true)
+          .order('categoria')
+          .order('nome'),
+      ]);
     if (lojasData) setLojas(lojasData);
     if (templatesData) setTemplates(templatesData);
+    if (insumosData && insumosData.length > 0) {
+      setCatalogoInsumos(insumosData as InsumoCatalogo[]);
+    }
   };
 
   useEffect(() => {
     carregarDadosIniciais();
   }, []);
+
+  // Carrega setores, aparelhos e histórico anterior sempre que uma loja é selecionada
+  const carregarDetalhesDaLoja = async (lojaId: string) => {
+    const [{ data: setData }, { data: apData }, { data: histData }] = await Promise.all([
+      supabase.from('loja_setores').select('*').eq('loja_id', lojaId).order('nome'),
+      supabase.from('loja_aparelhos').select('*').eq('loja_id', lojaId).order('nome'),
+      supabase
+        .from('ordens_servico')
+        .select(
+          'id, numero_os, codigo_os, tipo_servico, status, relatorio_texto, criado_em, aparelho_id, setor_id, perfis(nome)'
+        )
+        .eq('loja_id', lojaId)
+        .order('criado_em', { ascending: false })
+        .limit(15),
+    ]);
+
+    setSetoresLoja((setData as LojaSetor[]) || []);
+    setAparelhosLoja((apData as LojaAparelho[]) || []);
+    setHistoricoLoja((histData as unknown as HistoricoOSResumo[]) || []);
+  };
 
   useEffect(() => {
     const itensPadrao = templates
@@ -117,6 +266,8 @@ export const TecnicoDashboard: React.FC = () => {
     if (!lojaSelecionada) return;
     const rascunho = {
       lojaSelecionada,
+      setorSelecionadoId,
+      aparelhoSelecionadoId,
       inicioEm,
       tipoServico,
       checklist,
@@ -130,6 +281,8 @@ export const TecnicoDashboard: React.FC = () => {
     localStorage.setItem('os_campo_rascunho', JSON.stringify(rascunho));
   }, [
     lojaSelecionada,
+    setorSelecionadoId,
+    aparelhoSelecionadoId,
     inicioEm,
     tipoServico,
     checklist,
@@ -143,8 +296,12 @@ export const TecnicoDashboard: React.FC = () => {
 
   const selecionarLoja = (loja: Loja) => {
     setLojaSelecionada(loja);
+    setSetorSelecionadoId('');
+    setAparelhoSelecionadoId('');
+    setMostrarHistorico(false);
     setInicioEm(new Date().toISOString());
     setMostraNovaLoja(false);
+    carregarDetalhesDaLoja(loja.id);
   };
 
   const criarNovaLoja = async (e: React.FormEvent) => {
@@ -156,18 +313,23 @@ export const TecnicoDashboard: React.FC = () => {
       .insert({
         nome: novaLojaNome.trim(),
         endereco: novaLojaEndereco.trim(),
-        contato_local: novaLojaContato.trim() || null,
+        cnpj_cpf: novaLojaCnpj.trim() || null,
+        telefone: novaLojaTelefone.trim() || null,
+        contato_local: novaLojaTelefone.trim() || null,
+        observacoes: novaLojaObs.trim() || null,
         criado_por: perfil?.id,
       })
       .select()
       .single();
 
     if (!error && data) {
-      setLojas((prev) => [...prev, data]);
+      setLojas((prev) => [...prev, data].sort((a, b) => a.nome.localeCompare(b.nome)));
       selecionarLoja(data);
       setNovaLojaNome('');
+      setNovaLojaCnpj('');
       setNovaLojaEndereco('');
-      setNovaLojaContato('');
+      setNovaLojaTelefone('');
+      setNovaLojaObs('');
     }
   };
 
@@ -190,6 +352,51 @@ export const TecnicoDashboard: React.FC = () => {
     }
 
     setLojas((prev) => prev.filter((item) => item.id !== loja.id));
+  };
+
+  const criarSetorRapido = async () => {
+    if (!lojaSelecionada || !novoSetorNome.trim()) return;
+    const { data, error } = await supabase
+      .from('loja_setores')
+      .insert({
+        loja_id: lojaSelecionada.id,
+        nome: novoSetorNome.trim(),
+      })
+      .select()
+      .single();
+
+    if (!error && data) {
+      const novo = data as LojaSetor;
+      setSetoresLoja((prev) => [...prev, novo]);
+      setSetorSelecionadoId(novo.id);
+      setNovoSetorNome('');
+      setMostraNovoSetor(false);
+    }
+  };
+
+  const criarAparelhoRapido = async () => {
+    if (!lojaSelecionada || !novoAparelhoNome.trim()) return;
+    const { data, error } = await supabase
+      .from('loja_aparelhos')
+      .insert({
+        loja_id: lojaSelecionada.id,
+        setor_id: setorSelecionadoId || null,
+        nome: novoAparelhoNome.trim(),
+        marca_modelo: novoAparelhoModelo.trim() || null,
+        numero_serie: novoAparelhoSerie.trim() || null,
+      })
+      .select()
+      .single();
+
+    if (!error && data) {
+      const novo = data as LojaAparelho;
+      setAparelhosLoja((prev) => [...prev, novo]);
+      setAparelhoSelecionadoId(novo.id);
+      setNovoAparelhoNome('');
+      setNovoAparelhoModelo('');
+      setNovoAparelhoSerie('');
+      setMostraNovoAparelho(false);
+    }
   };
 
   const toggleChecklistItem = (index: number) => {
@@ -266,6 +473,8 @@ export const TecnicoDashboard: React.FC = () => {
         .from('ordens_servico')
         .insert({
           loja_id: lojaSelecionada.id,
+          setor_id: setorSelecionadoId || null,
+          aparelho_id: aparelhoSelecionadoId || null,
           tecnico_id: perfil.id,
           tipo_servico: tipoServico,
           status: statusOS,
@@ -308,8 +517,14 @@ export const TecnicoDashboard: React.FC = () => {
       await uploadFotos(fotosAntes, 'antes');
       await uploadFotos(fotosDepois, 'depois');
 
+      const codigoGerado =
+        (osCriada as { codigo_os?: string }).codigo_os ||
+        `OS-${String(osCriada.numero_os).padStart(4, '0')}`;
+
       localStorage.removeItem('os_campo_rascunho');
       setLojaSelecionada(null);
+      setSetorSelecionadoId('');
+      setAparelhoSelecionadoId('');
       setRelatorioTexto('');
       setPecas([]);
       setFotosAntes([]);
@@ -319,8 +534,8 @@ export const TecnicoDashboard: React.FC = () => {
       setAssinaturaDataUrl(null);
       setMotivoPendencia('');
       setStatusOS('concluido');
-      setSucessoMsg(true);
-      setTimeout(() => setSucessoMsg(false), 5000);
+      setCodigoOsEnviada(codigoGerado);
+      setTimeout(() => setCodigoOsEnviada(null), 6000);
     } catch (err) {
       console.error(err);
       alert('Erro ao salvar a OS. Verifique sua conexão e tente novamente.');
@@ -335,6 +550,20 @@ export const TecnicoDashboard: React.FC = () => {
       l.endereco.toLowerCase().includes(buscaLoja.toLowerCase())
   );
 
+  const categoriasInsumos = ['Todas', ...Array.from(new Set(catalogoInsumos.map((i) => i.categoria)))];
+  const insumosFiltrados =
+    categoriaInsumoFiltro === 'Todas'
+      ? catalogoInsumos
+      : catalogoInsumos.filter((i) => i.categoria === categoriaInsumoFiltro);
+
+  const aparelhosFiltradosPorSetor = setorSelecionadoId
+    ? aparelhosLoja.filter((a) => !a.setor_id || a.setor_id === setorSelecionadoId)
+    : aparelhosLoja;
+
+  const historicoFiltrado = aparelhoSelecionadoId
+    ? historicoLoja.filter((h) => h.aparelho_id === aparelhoSelecionadoId)
+    : historicoLoja;
+
   return (
     <div className="min-h-screen bg-slate-100 pb-12">
       <header className="bg-slate-900 text-white sticky top-0 z-30 shadow-md">
@@ -343,15 +572,32 @@ export const TecnicoDashboard: React.FC = () => {
             <p className="text-xs text-slate-400">Técnico em Campo</p>
             <h1 className="font-bold text-base leading-tight">{perfil?.nome}</h1>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2">
+            <span
+              title={
+                gpsAtivo === 'ativo'
+                  ? 'Localização GPS compartilhada em tempo real'
+                  : 'Ative o GPS do celular para rastreamento de rota'
+              }
+              className={`inline-flex items-center gap-1 text-[11px] px-2.5 py-1 rounded-full font-semibold ${
+                gpsAtivo === 'ativo'
+                  ? 'bg-blue-500/20 text-blue-300'
+                  : 'bg-slate-700 text-slate-400'
+              }`}
+            >
+              <MapPin className="w-3 h-3" />
+              {gpsAtivo === 'ativo' ? 'GPS Ativo' : 'GPS Off'}
+            </span>
+
             <span
               className={`inline-flex items-center gap-1 text-[11px] px-2.5 py-1 rounded-full font-semibold ${
                 online ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
               }`}
             >
               {online ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
-              {online ? 'Online' : 'Offline (Rascunho)'}
+              {online ? 'Online' : 'Offline'}
             </span>
+
             <button
               onClick={signOut}
               className="p-2 text-slate-300 hover:text-white hover:bg-slate-800 rounded-xl transition"
@@ -364,13 +610,15 @@ export const TecnicoDashboard: React.FC = () => {
       </header>
 
       <main className="max-w-2xl mx-auto px-4 pt-5 space-y-5">
-        {sucessoMsg && (
+        {codigoOsEnviada && (
           <div className="bg-emerald-600 text-white p-4 rounded-2xl shadow-lg flex items-center gap-3">
             <CheckCircle2 className="w-6 h-6 shrink-0" />
             <div>
-              <p className="font-bold text-sm">Ordem de Serviço enviada com sucesso!</p>
+              <p className="font-bold text-sm">
+                Ordem de Serviço {codigoOsEnviada} enviada com sucesso!
+              </p>
               <p className="text-xs text-emerald-100">
-                O relatório já está disponível no painel administrativo.
+                O relatório e o histórico do cliente já foram atualizados no painel.
               </p>
             </div>
           </div>
@@ -380,43 +628,59 @@ export const TecnicoDashboard: React.FC = () => {
           <section className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-4">
             <div className="flex items-center justify-between">
               <h2 className="font-extrabold text-slate-900 flex items-center gap-2">
-                <Store className="w-5 h-5 text-blue-600" /> Selecione a Loja
+                <Store className="w-5 h-5 text-blue-600" /> Selecione o Cliente / Loja
               </h2>
               <button
                 type="button"
                 onClick={() => setMostraNovaLoja(!mostraNovaLoja)}
                 className="inline-flex items-center gap-1 text-xs font-bold bg-blue-50 text-blue-700 hover:bg-blue-100 px-3 py-1.5 rounded-xl transition"
               >
-                <Plus className="w-4 h-4" /> Nova Loja
+                <Plus className="w-4 h-4" /> Novo Cliente
               </button>
             </div>
 
             {mostraNovaLoja ? (
               <form onSubmit={criarNovaLoja} className="bg-slate-50 p-4 rounded-xl border space-y-3">
                 <h3 className="text-xs font-bold uppercase text-slate-600">
-                  Cadastrar Nova Unidade
+                  Cadastrar Novo Cliente / Unidade
                 </h3>
                 <input
                   type="text"
                   required
-                  placeholder="Nome da Loja (ex.: Loja Centro - Filial 04)"
+                  placeholder="Nome do Cliente / Loja (ex.: Loja Centro - Filial 04) *"
                   value={novaLojaNome}
                   onChange={(e) => setNovaLojaNome(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"
                 />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <input
+                    type="text"
+                    placeholder="CNPJ / CPF (opcional)"
+                    value={novaLojaCnpj}
+                    onChange={(e) => setNovaLojaCnpj(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Telefone / WhatsApp"
+                    value={novaLojaTelefone}
+                    onChange={(e) => setNovaLojaTelefone(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"
+                  />
+                </div>
                 <input
                   type="text"
                   required
-                  placeholder="Endereço completo"
+                  placeholder="Endereço completo *"
                   value={novaLojaEndereco}
                   onChange={(e) => setNovaLojaEndereco(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"
                 />
                 <input
                   type="text"
-                  placeholder="Responsável / Telefone (opcional)"
-                  value={novaLojaContato}
-                  onChange={(e) => setNovaLojaContato(e.target.value)}
+                  placeholder="Observações / Nome do gerente (opcional)"
+                  value={novaLojaObs}
+                  onChange={(e) => setNovaLojaObs(e.target.value)}
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"
                 />
                 <div className="flex gap-2 pt-1">
@@ -441,7 +705,7 @@ export const TecnicoDashboard: React.FC = () => {
                   <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
                   <input
                     type="text"
-                    placeholder="Buscar loja por nome ou endereço..."
+                    placeholder="Buscar cliente por nome ou endereço..."
                     value={buscaLoja}
                     onChange={(e) => setBuscaLoja(e.target.value)}
                     className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-300 text-sm"
@@ -451,7 +715,7 @@ export const TecnicoDashboard: React.FC = () => {
                 <div className="divide-y divide-slate-100 max-h-96 overflow-y-auto">
                   {lojasFiltradas.length === 0 ? (
                     <p className="text-center text-xs text-slate-400 py-8">
-                      Nenhuma loja encontrada. Clique em "+ Nova Loja" para cadastrar.
+                      Nenhum cliente encontrado. Clique em "+ Novo Cliente" para cadastrar.
                     </p>
                   ) : (
                     lojasFiltradas.map((loja) => (
@@ -483,7 +747,7 @@ export const TecnicoDashboard: React.FC = () => {
                             disabled={removendoLojaId === loja.id}
                             onClick={(e) => removerLoja(e, loja)}
                             className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition disabled:opacity-50"
-                            title="Remover loja"
+                            title="Remover cliente"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -497,30 +761,203 @@ export const TecnicoDashboard: React.FC = () => {
           </section>
         ) : (
           <form onSubmit={enviarRelatorio} className="space-y-5">
-            <div className="bg-blue-600 text-white rounded-2xl p-4 shadow-md flex items-center justify-between">
-              <div>
-                <span className="text-[11px] uppercase tracking-wider text-blue-200 font-bold">
-                  Atendimento em Andamento • Início{' '}
-                  {new Date(inicioEm).toLocaleTimeString('pt-BR', {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  })}
-                </span>
-                <h2 className="font-extrabold text-lg leading-snug">{lojaSelecionada.nome}</h2>
-                <p className="text-xs text-blue-100">{lojaSelecionada.endereco}</p>
+            {/* Cabeçalho da Loja Selecionada + Botão Histórico */}
+            <div className="bg-blue-600 text-white rounded-2xl p-4 shadow-md space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <span className="text-[11px] uppercase tracking-wider text-blue-200 font-bold">
+                    Atendimento em Andamento • Início{' '}
+                    {new Date(inicioEm).toLocaleTimeString('pt-BR', {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                    })}
+                  </span>
+                  <h2 className="font-extrabold text-lg leading-snug">{lojaSelecionada.nome}</h2>
+                  <p className="text-xs text-blue-100">{lojaSelecionada.endereco}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setLojaSelecionada(null)}
+                  className="text-xs bg-blue-700 hover:bg-blue-800 px-3 py-1.5 rounded-xl font-semibold shrink-0"
+                >
+                  Trocar
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setLojaSelecionada(null)}
-                className="text-xs bg-blue-700 hover:bg-blue-800 px-3 py-1.5 rounded-xl font-semibold"
-              >
-                Trocar
-              </button>
+
+              {historicoLoja.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setMostrarHistorico((v) => !v)}
+                  className="w-full flex items-center justify-between bg-blue-700/70 hover:bg-blue-700 px-3.5 py-2 rounded-xl text-xs font-bold transition"
+                >
+                  <span className="inline-flex items-center gap-1.5">
+                    <History className="w-4 h-4" />
+                    Ver Histórico Anterior do Cliente ({historicoFiltrado.length} OS)
+                  </span>
+                  {mostrarHistorico ? (
+                    <ChevronUp className="w-4 h-4" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4" />
+                  )}
+                </button>
+              )}
+
+              {mostrarHistorico && (
+                <div className="bg-white text-slate-800 rounded-xl p-3 space-y-2.5 max-h-60 overflow-y-auto">
+                  {historicoFiltrado.length === 0 ? (
+                    <p className="text-xs text-slate-400 text-center py-2">
+                      Nenhuma OS anterior para este aparelho específico.
+                    </p>
+                  ) : (
+                    historicoFiltrado.map((h) => (
+                      <div
+                        key={h.id}
+                        className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs space-y-1"
+                      >
+                        <div className="flex items-center justify-between font-bold">
+                          <span className="text-blue-700">
+                            {h.codigo_os || `OS-${String(h.numero_os).padStart(4, '0')}`} •{' '}
+                            {SERVICO_LABELS[h.tipo_servico].label}
+                          </span>
+                          <span className="text-[11px] text-slate-400">
+                            {formatarDataHora(h.criado_em)}
+                          </span>
+                        </div>
+                        <p className="text-slate-600 line-clamp-2">{h.relatorio_texto}</p>
+                        {h.perfis?.nome && (
+                          <p className="text-[11px] text-slate-400">Técnico: {h.perfis.nome}</p>
+                        )}
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
             </div>
+
+            {/* Bloco Setor e Aparelho / Equipamento */}
+            <section className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3.5">
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
+                1. Setor e Aparelho Atendido (Opcional)
+              </h3>
+
+              {/* Seleção ou criação rápida de Setor */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-slate-700 flex items-center gap-1">
+                    <Layers className="w-3.5 h-3.5 text-blue-600" /> Setor da Loja
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setMostraNovoSetor((v) => !v)}
+                    className="text-[11px] font-bold text-blue-600 hover:underline"
+                  >
+                    {mostraNovoSetor ? 'Fechar' : '+ Novo Setor'}
+                  </button>
+                </div>
+
+                {mostraNovoSetor ? (
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      placeholder="Ex.: Frente de Caixa, Estoque..."
+                      value={novoSetorNome}
+                      onChange={(e) => setNovoSetorNome(e.target.value)}
+                      className="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={criarSetorRapido}
+                      className="px-3.5 py-2 bg-blue-600 text-white text-xs font-bold rounded-xl"
+                    >
+                      Salvar
+                    </button>
+                  </div>
+                ) : (
+                  <select
+                    value={setorSelecionadoId}
+                    onChange={(e) => setSetorSelecionadoId(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"
+                  >
+                    <option value="">Selecione o setor (opcional)</option>
+                    {setoresLoja.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.nome}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+
+              {/* Seleção ou criação rápida de Aparelho */}
+              <div className="space-y-2 pt-1">
+                <div className="flex items-center justify-between">
+                  <label className="text-xs font-bold text-slate-700 flex items-center gap-1">
+                    <Cpu className="w-3.5 h-3.5 text-emerald-600" /> Aparelho / Equipamento
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setMostraNovoAparelho((v) => !v)}
+                    className="text-[11px] font-bold text-emerald-700 hover:underline"
+                  >
+                    {mostraNovoAparelho ? 'Fechar' : '+ Novo Aparelho'}
+                  </button>
+                </div>
+
+                {mostraNovoAparelho ? (
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                    <input
+                      type="text"
+                      placeholder="Nome do aparelho (ex.: Terminal PDV 02) *"
+                      value={novoAparelhoNome}
+                      onChange={(e) => setNovoAparelhoNome(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white"
+                    />
+                    <div className="grid grid-cols-2 gap-2">
+                      <input
+                        type="text"
+                        placeholder="Marca / Modelo"
+                        value={novoAparelhoModelo}
+                        onChange={(e) => setNovoAparelhoModelo(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white"
+                      />
+                      <input
+                        type="text"
+                        placeholder="Nº de Série"
+                        value={novoAparelhoSerie}
+                        onChange={(e) => setNovoAparelhoSerie(e.target.value)}
+                        className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={criarAparelhoRapido}
+                      className="w-full py-2 bg-emerald-600 text-white text-xs font-bold rounded-lg"
+                    >
+                      Cadastrar e Selecionar Aparelho
+                    </button>
+                  </div>
+                ) : (
+                  <select
+                    value={aparelhoSelecionadoId}
+                    onChange={(e) => setAparelhoSelecionadoId(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"
+                  >
+                    <option value="">Selecione o aparelho (opcional)</option>
+                    {aparelhosFiltradosPorSetor.map((ap) => (
+                      <option key={ap.id} value={ap.id}>
+                        {ap.nome}
+                        {ap.marca_modelo ? ` — ${ap.marca_modelo}` : ''}
+                        {ap.numero_serie ? ` (S/N: ${ap.numero_serie})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </div>
+            </section>
 
             <section className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3">
               <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-                1. Tipo de Serviço Realizado
+                2. Tipo de Serviço Realizado
               </h3>
               <div className="grid grid-cols-2 gap-2.5">
                 {(Object.keys(SERVICO_LABELS) as TipoServico[]).map((tipo) => {
@@ -545,7 +982,7 @@ export const TecnicoDashboard: React.FC = () => {
 
             <section className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3">
               <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-                2. Checklist de Execução ({SERVICO_LABELS[tipoServico].label})
+                3. Checklist de Execução ({SERVICO_LABELS[tipoServico].label})
               </h3>
               <div className="space-y-2">
                 {checklist.map((item, idx) => (
@@ -595,7 +1032,7 @@ export const TecnicoDashboard: React.FC = () => {
 
             <section className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3">
               <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                <FileText className="w-4 h-4 text-blue-600" /> 3. Relatório Detalhado do Técnico
+                <FileText className="w-4 h-4 text-blue-600" /> 4. Relatório Detalhado do Técnico
               </h3>
               <div className="flex flex-wrap gap-1.5">
                 {FRASES_RAPIDAS.map((frase) => (
@@ -623,17 +1060,36 @@ export const TecnicoDashboard: React.FC = () => {
 
             <section className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3">
               <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                <Package className="w-4 h-4 text-amber-600" /> 4. Peças e Materiais Utilizados
+                <Package className="w-4 h-4 text-amber-600" /> 5. Peças e Materiais Utilizados
               </h3>
-              <div className="flex flex-wrap gap-1.5">
-                {INSUMOS_RAPIDOS.map((insumo) => (
+
+              {/* Filtro por categoria de insumos */}
+              <div className="flex gap-1.5 overflow-x-auto pb-1">
+                {categoriasInsumos.map((cat) => (
                   <button
-                    key={insumo}
+                    key={cat}
                     type="button"
-                    onClick={() => adicionarPeca(insumo)}
+                    onClick={() => setCategoriaInsumoFiltro(cat)}
+                    className={`text-[11px] px-2.5 py-1 rounded-full font-bold whitespace-nowrap border transition ${
+                      categoriaInsumoFiltro === cat
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex flex-wrap gap-1.5 max-h-40 overflow-y-auto">
+                {insumosFiltrados.map((insumo) => (
+                  <button
+                    key={insumo.id}
+                    type="button"
+                    onClick={() => adicionarPeca(insumo.nome)}
                     className="text-xs bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 px-2.5 py-1 rounded-lg font-medium"
                   >
-                    + {insumo}
+                    + {insumo.nome}
                   </button>
                 ))}
               </div>
@@ -688,7 +1144,8 @@ export const TecnicoDashboard: React.FC = () => {
 
             <section className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3">
               <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
-                <Camera className="w-4 h-4 text-purple-600" /> 5. Evidências Fotográficas (Antes e Depois)
+                <Camera className="w-4 h-4 text-purple-600" /> 6. Evidências Fotográficas (Antes e
+                Depois)
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="border-2 border-dashed border-slate-300 rounded-xl p-4 text-center cursor-pointer hover:bg-slate-50 transition">
@@ -729,7 +1186,7 @@ export const TecnicoDashboard: React.FC = () => {
 
             <section className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3">
               <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-                6. Status da Ordem de Serviço
+                7. Status da Ordem de Serviço
               </h3>
               <div className="grid grid-cols-2 gap-2.5">
                 <button
@@ -770,7 +1227,7 @@ export const TecnicoDashboard: React.FC = () => {
 
             <section className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3">
               <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-                7. Validação e Assinatura da Loja
+                8. Validação e Assinatura da Loja
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <input

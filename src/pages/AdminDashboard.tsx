@@ -11,6 +11,15 @@ import {
   AlertTriangle,
   CheckCircle2,
   Download,
+  MapPin,
+  BarChart3,
+  Package,
+  Cpu,
+  Layers,
+  Phone,
+  Building2,
+  ExternalLink,
+  RefreshCw,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -24,25 +33,113 @@ import {
 import { SERVICO_LABELS, formatarDataHora, calcularDuracao } from '../lib/utils';
 import { ModalComprovanteOS } from '../components/shared/ModalComprovanteOS';
 
+interface LojaExpandida extends Loja {
+  razao_social?: string | null;
+  cnpj_cpf?: string | null;
+  telefone?: string | null;
+  email_contato?: string | null;
+  observacoes?: string | null;
+}
+
+interface OrdemServicoExpandida extends OrdemServico {
+  codigo_os?: string | null;
+  setor_id?: string | null;
+  aparelho_id?: string | null;
+}
+
+interface LojaSetor {
+  id: string;
+  loja_id: string;
+  nome: string;
+  descricao?: string | null;
+}
+
+interface LojaAparelho {
+  id: string;
+  loja_id: string;
+  setor_id?: string | null;
+  nome: string;
+  marca_modelo?: string | null;
+  numero_serie?: string | null;
+  patrimonio?: string | null;
+  observacoes?: string | null;
+}
+
+interface TecnicoLocalizacao {
+  tecnico_id: string;
+  latitude: number;
+  longitude: number;
+  precisao_metros?: number | null;
+  em_atendimento: boolean;
+  loja_atual_nome?: string | null;
+  atualizado_em: string;
+}
+
+interface InsumoItem {
+  id: string;
+  nome: string;
+  categoria: string;
+  unidade: string;
+  ativo: boolean;
+}
+
 export const AdminDashboard: React.FC = () => {
   const { perfil, signOut } = useAuth();
-  const [abaAtiva, setAbaAtiva] = useState<'relatorios' | 'lojas' | 'checklists'>('relatorios');
+  const [abaAtiva, setAbaAtiva] = useState<
+    'relatorios' | 'lojas' | 'mapa' | 'graficos' | 'insumos' | 'checklists'
+  >('relatorios');
 
-  const [ordens, setOrdens] = useState<OrdemServico[]>([]);
-  const [lojas, setLojas] = useState<Loja[]>([]);
+  const [ordens, setOrdens] = useState<OrdemServicoExpandida[]>([]);
+  const [lojas, setLojas] = useState<LojaExpandida[]>([]);
   const [tecnicos, setTecnicos] = useState<Perfil[]>([]);
   const [templates, setTemplates] = useState<ChecklistTemplate[]>([]);
+  const [setores, setSetores] = useState<LojaSetor[]>([]);
+  const [aparelhos, setAparelhos] = useState<LojaAparelho[]>([]);
+  const [localizacoes, setLocalizacoes] = useState<TecnicoLocalizacao[]>([]);
+  const [insumos, setInsumos] = useState<InsumoItem[]>([]);
 
+  // Filtros de OS
   const [busca, setBusca] = useState('');
   const [filtroServico, setFiltroServico] = useState<string>('todos');
   const [filtroStatus, setFiltroStatus] = useState<string>('todos');
   const [filtroTecnico, setFiltroTecnico] = useState<string>('todos');
 
-  const [osSelecionada, setOsSelecionada] = useState<OrdemServico | null>(null);
-  const [lojaProntuario, setLojaProntuario] = useState<Loja | null>(null);
+  // Modais e seleções
+  const [osSelecionada, setOsSelecionada] = useState<OrdemServicoExpandida | null>(null);
+  const [lojaProntuario, setLojaProntuario] = useState<LojaExpandida | null>(null);
+  const [filtroAparelhoHistorico, setFiltroAparelhoHistorico] = useState<string>('todos');
 
+  // Formulário Nova Loja / Cliente
+  const [mostrarFormLoja, setMostrarFormLoja] = useState(false);
+  const [novaLojaNome, setNovaLojaNome] = useState('');
+  const [novaLojaRazao, setNovaLojaRazao] = useState('');
+  const [novaLojaCnpj, setNovaLojaCnpj] = useState('');
+  const [novaLojaTelefone, setNovaLojaTelefone] = useState('');
+  const [novaLojaEndereco, setNovaLojaEndereco] = useState('');
+  const [novaLojaObs, setNovaLojaObs] = useState('');
+
+  // Formulário Novo Setor
+  const [novoSetorNome, setNovoSetorNome] = useState('');
+  const [novoSetorDesc, setNovoSetorDesc] = useState('');
+
+  // Formulário Novo Aparelho
+  const [novoAparelhoNome, setNovoAparelhoNome] = useState('');
+  const [novoAparelhoModelo, setNovoAparelhoModelo] = useState('');
+  const [novoAparelhoSerie, setNovoAparelhoSerie] = useState('');
+  const [novoAparelhoPatrimonio, setNovoAparelhoPatrimonio] = useState('');
+  const [novoAparelhoSetorId, setNovoAparelhoSetorId] = useState('');
+
+  // Formulário Insumos
+  const [novoInsumoNome, setNovoInsumoNome] = useState('');
+  const [novoInsumoCategoria, setNovoInsumoCategoria] = useState('Rede e Dados');
+  const [novoInsumoUnidade, setNovoInsumoUnidade] = useState('un');
+
+  // Formulário Checklists
   const [tipoChecklistEdit, setTipoChecklistEdit] = useState<TipoServico>('instalacao');
   const [novoItemTexto, setNovoItemTexto] = useState('');
+
+  const formatarCodigoOS = (os: OrdemServicoExpandida) =>
+    os.codigo_os || `OS-${String(os.numero_os).padStart(4, '0')}`;
 
   const carregarTudo = async () => {
     const [
@@ -50,6 +147,10 @@ export const AdminDashboard: React.FC = () => {
       { data: lojasData },
       { data: perfisData },
       { data: templatesData },
+      { data: setoresData },
+      { data: aparelhosData },
+      { data: locData },
+      { data: insumosData },
     ] = await Promise.all([
       supabase
         .from('ordens_servico')
@@ -58,18 +159,184 @@ export const AdminDashboard: React.FC = () => {
       supabase.from('lojas').select('*').order('nome'),
       supabase.from('perfis').select('*').order('nome'),
       supabase.from('checklist_templates').select('*').order('ordem'),
+      supabase.from('loja_setores').select('*').order('nome'),
+      supabase.from('loja_aparelhos').select('*').order('nome'),
+      supabase.from('tecnicos_localizacao').select('*'),
+      supabase.from('insumos_catalogo').select('*').order('categoria').order('nome'),
     ]);
 
-    if (osData) setOrdens(osData as OrdemServico[]);
-    if (lojasData) setLojas(lojasData);
+    if (osData) setOrdens(osData as OrdemServicoExpandida[]);
+    if (lojasData) setLojas(lojasData as LojaExpandida[]);
     if (perfisData) setTecnicos(perfisData);
     if (templatesData) setTemplates(templatesData);
+    if (setoresData) setSetores(setoresData as LojaSetor[]);
+    if (aparelhosData) setAparelhos(aparelhosData as LojaAparelho[]);
+    if (locData) setLocalizacoes(locData as TecnicoLocalizacao[]);
+    if (insumosData) setInsumos(insumosData as InsumoItem[]);
   };
 
   useEffect(() => {
     carregarTudo();
+
+    // Escuta em tempo real as atualizações de localização dos técnicos
+    const canalLoc = supabase
+      .channel('realtime-localizacao-tecnicos')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'tecnicos_localizacao' },
+        (payload) => {
+          const registro = payload.new as TecnicoLocalizacao;
+          if (!registro?.tecnico_id) return;
+          setLocalizacoes((prev) => {
+            const existe = prev.some((l) => l.tecnico_id === registro.tecnico_id);
+            if (existe) {
+              return prev.map((l) => (l.tecnico_id === registro.tecnico_id ? registro : l));
+            }
+            return [...prev, registro];
+          });
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(canalLoc);
+    };
   }, []);
 
+  // --- AÇÕES DE LOJAS / CLIENTES ---
+  const cadastrarLoja = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!novaLojaNome.trim() || !novaLojaEndereco.trim()) return;
+
+    const { data, error } = await supabase
+      .from('lojas')
+      .insert({
+        nome: novaLojaNome.trim(),
+        endereco: novaLojaEndereco.trim(),
+        razao_social: novaLojaRazao.trim() || null,
+        cnpj_cpf: novaLojaCnpj.trim() || null,
+        telefone: novaLojaTelefone.trim() || null,
+        observacoes: novaLojaObs.trim() || null,
+      })
+      .select()
+      .single();
+
+    if (!error && data) {
+      const nova = data as LojaExpandida;
+      setLojas((prev) => [...prev, nova].sort((a, b) => a.nome.localeCompare(b.nome)));
+      setLojaProntuario(nova);
+      setNovaLojaNome('');
+      setNovaLojaRazao('');
+      setNovaLojaCnpj('');
+      setNovaLojaTelefone('');
+      setNovaLojaEndereco('');
+      setNovaLojaObs('');
+      setMostrarFormLoja(false);
+    }
+  };
+
+  const removerLoja = async (loja: LojaExpandida) => {
+    const confirmou = window.confirm(
+      `Deseja realmente excluir o cliente "${loja.nome}"? Todas as OS, setores e aparelhos vinculados a esta unidade serão apagados.`
+    );
+    if (!confirmou) return;
+
+    const { error } = await supabase.from('lojas').delete().eq('id', loja.id);
+    if (!error) {
+      setLojas((prev) => prev.filter((l) => l.id !== loja.id));
+      setOrdens((prev) => prev.filter((o) => o.loja_id !== loja.id));
+      if (lojaProntuario?.id === loja.id) setLojaProntuario(null);
+    }
+  };
+
+  // --- AÇÕES DE SETORES ---
+  const cadastrarSetor = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!lojaProntuario || !novoSetorNome.trim()) return;
+
+    const { data, error } = await supabase
+      .from('loja_setores')
+      .insert({
+        loja_id: lojaProntuario.id,
+        nome: novoSetorNome.trim(),
+        descricao: novoSetorDesc.trim() || null,
+      })
+      .select()
+      .single();
+
+    if (!error && data) {
+      setSetores((prev) => [...prev, data as LojaSetor]);
+      setNovoSetorNome('');
+      setNovoSetorDesc('');
+    }
+  };
+
+  const removerSetor = async (id: string) => {
+    await supabase.from('loja_setores').delete().eq('id', id);
+    setSetores((prev) => prev.filter((s) => s.id !== id));
+  };
+
+  // --- AÇÕES DE APARELHOS ---
+  const cadastrarAparelho = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!lojaProntuario || !novoAparelhoNome.trim()) return;
+
+    const { data, error } = await supabase
+      .from('loja_aparelhos')
+      .insert({
+        loja_id: lojaProntuario.id,
+        setor_id: novoAparelhoSetorId || null,
+        nome: novoAparelhoNome.trim(),
+        marca_modelo: novoAparelhoModelo.trim() || null,
+        numero_serie: novoAparelhoSerie.trim() || null,
+        patrimonio: novoAparelhoPatrimonio.trim() || null,
+      })
+      .select()
+      .single();
+
+    if (!error && data) {
+      setAparelhos((prev) => [...prev, data as LojaAparelho]);
+      setNovoAparelhoNome('');
+      setNovoAparelhoModelo('');
+      setNovoAparelhoSerie('');
+      setNovoAparelhoPatrimonio('');
+      setNovoAparelhoSetorId('');
+    }
+  };
+
+  const removerAparelho = async (id: string) => {
+    await supabase.from('loja_aparelhos').delete().eq('id', id);
+    setAparelhos((prev) => prev.filter((a) => a.id !== id));
+    if (filtroAparelhoHistorico === id) setFiltroAparelhoHistorico('todos');
+  };
+
+  // --- AÇÕES DE INSUMOS ---
+  const adicionarInsumo = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!novoInsumoNome.trim()) return;
+
+    const { data, error } = await supabase
+      .from('insumos_catalogo')
+      .insert({
+        nome: novoInsumoNome.trim(),
+        categoria: novoInsumoCategoria,
+        unidade: novoInsumoUnidade.trim() || 'un',
+      })
+      .select()
+      .single();
+
+    if (!error && data) {
+      setInsumos((prev) => [...prev, data as InsumoItem]);
+      setNovoInsumoNome('');
+    }
+  };
+
+  const removerInsumo = async (id: string) => {
+    await supabase.from('insumos_catalogo').delete().eq('id', id);
+    setInsumos((prev) => prev.filter((i) => i.id !== id));
+  };
+
+  // --- AÇÕES DE CHECKLIST ---
   const adicionarTemplateChecklist = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!novoItemTexto.trim()) return;
@@ -95,17 +362,34 @@ export const AdminDashboard: React.FC = () => {
   };
 
   const exportarCSV = () => {
-    const cabecalho = ['OS', 'Data', 'Loja', 'Tecnico', 'Servico', 'Status', 'Duracao', 'Assinante'];
-    const linhas = ordensFiltradas.map((os) => [
-      os.numero_os,
-      formatarDataHora(os.criado_em),
-      `"${os.lojas?.nome || ''}"`,
-      `"${os.perfis?.nome || ''}"`,
-      SERVICO_LABELS[os.tipo_servico].label,
-      os.status,
-      calcularDuracao(os.inicio_em, os.fim_em),
-      `"${os.assinante_nome}"`,
-    ]);
+    const cabecalho = [
+      'Codigo OS',
+      'Data',
+      'Loja',
+      'Setor',
+      'Aparelho',
+      'Tecnico',
+      'Servico',
+      'Status',
+      'Duracao',
+      'Assinante',
+    ];
+    const linhas = ordensFiltradas.map((os) => {
+      const setor = setores.find((s) => s.id === os.setor_id)?.nome || '-';
+      const aparelho = aparelhos.find((a) => a.id === os.aparelho_id)?.nome || '-';
+      return [
+        formatarCodigoOS(os),
+        formatarDataHora(os.criado_em),
+        `"${os.lojas?.nome || ''}"`,
+        `"${setor}"`,
+        `"${aparelho}"`,
+        `"${os.perfis?.nome || ''}"`,
+        SERVICO_LABELS[os.tipo_servico].label,
+        os.status,
+        calcularDuracao(os.inicio_em, os.fim_em),
+        `"${os.assinante_nome}"`,
+      ];
+    });
     const csv = [cabecalho.join(';'), ...linhas.map((l) => l.join(';'))].join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -116,8 +400,10 @@ export const AdminDashboard: React.FC = () => {
   };
 
   const ordensFiltradas = ordens.filter((os) => {
+    const codigo = formatarCodigoOS(os).toLowerCase();
     const matchBusca =
       (os.lojas?.nome || '').toLowerCase().includes(busca.toLowerCase()) ||
+      codigo.includes(busca.toLowerCase()) ||
       String(os.numero_os).includes(busca) ||
       os.relatorio_texto.toLowerCase().includes(busca.toLowerCase());
     const matchServico = filtroServico === 'todos' || os.tipo_servico === filtroServico;
@@ -127,6 +413,28 @@ export const AdminDashboard: React.FC = () => {
   });
 
   const totalPendentes = ordens.filter((o) => o.status === 'pendente').length;
+  const totalConcluidas = ordens.filter((o) => o.status === 'concluido').length;
+
+  // Dados para gráficos
+  const rankingLojas = lojas
+    .map((loja) => ({
+      loja,
+      total: ordens.filter((o) => o.loja_id === loja.id).length,
+      pendentes: ordens.filter((o) => o.loja_id === loja.id && o.status === 'pendente').length,
+    }))
+    .sort((a, b) => b.total - a.total);
+
+  const maxOsLoja = Math.max(...rankingLojas.map((r) => r.total), 1);
+
+  const setoresLojaAtual = setores.filter((s) => s.loja_id === lojaProntuario?.id);
+  const aparelhosLojaAtual = aparelhos.filter((a) => a.loja_id === lojaProntuario?.id);
+  const historicoLojaAtual = ordens.filter((o) => {
+    if (o.loja_id !== lojaProntuario?.id) return false;
+    if (filtroAparelhoHistorico !== 'todos' && o.aparelho_id !== filtroAparelhoHistorico) {
+      return false;
+    }
+    return true;
+  });
 
   return (
     <div className="min-h-screen bg-slate-100">
@@ -139,10 +447,10 @@ export const AdminDashboard: React.FC = () => {
             <p className="text-xs text-slate-400">Olá, {perfil?.nome}</p>
           </div>
 
-          <nav className="flex items-center gap-2 bg-slate-800 p-1 rounded-xl">
+          <nav className="flex flex-wrap items-center gap-1.5 bg-slate-800 p-1 rounded-xl">
             <button
               onClick={() => setAbaAtiva('relatorios')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold transition ${
                 abaAtiva === 'relatorios'
                   ? 'bg-blue-600 text-white'
                   : 'text-slate-300 hover:text-white'
@@ -152,17 +460,47 @@ export const AdminDashboard: React.FC = () => {
             </button>
             <button
               onClick={() => setAbaAtiva('lojas')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold transition ${
                 abaAtiva === 'lojas'
                   ? 'bg-blue-600 text-white'
                   : 'text-slate-300 hover:text-white'
               }`}
             >
-              <Store className="w-4 h-4" /> Lojas (Prontuário)
+              <Store className="w-4 h-4" /> Clientes / Aparelhos
+            </button>
+            <button
+              onClick={() => setAbaAtiva('mapa')}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold transition ${
+                abaAtiva === 'mapa'
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <MapPin className="w-4 h-4" /> Técnicos Ao Vivo
+            </button>
+            <button
+              onClick={() => setAbaAtiva('graficos')}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold transition ${
+                abaAtiva === 'graficos'
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <BarChart3 className="w-4 h-4" /> Gráficos
+            </button>
+            <button
+              onClick={() => setAbaAtiva('insumos')}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold transition ${
+                abaAtiva === 'insumos'
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <Package className="w-4 h-4" /> Insumos
             </button>
             <button
               onClick={() => setAbaAtiva('checklists')}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-bold transition ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold transition ${
                 abaAtiva === 'checklists'
                   ? 'bg-blue-600 text-white'
                   : 'text-slate-300 hover:text-white'
@@ -182,6 +520,7 @@ export const AdminDashboard: React.FC = () => {
       </header>
 
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+        {/* ================= ABA 1: RELATÓRIOS / OS ================= */}
         {abaAtiva === 'relatorios' && (
           <>
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
@@ -191,9 +530,7 @@ export const AdminDashboard: React.FC = () => {
               </div>
               <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
                 <p className="text-xs font-bold text-slate-400 uppercase">Concluídas</p>
-                <p className="text-3xl font-extrabold text-emerald-600 mt-1">
-                  {ordens.filter((o) => o.status === 'concluido').length}
-                </p>
+                <p className="text-3xl font-extrabold text-emerald-600 mt-1">{totalConcluidas}</p>
               </div>
               <div className="bg-white p-5 rounded-2xl border border-red-200 shadow-sm">
                 <p className="text-xs font-bold text-red-500 uppercase flex items-center gap-1">
@@ -202,7 +539,7 @@ export const AdminDashboard: React.FC = () => {
                 <p className="text-3xl font-extrabold text-red-600 mt-1">{totalPendentes}</p>
               </div>
               <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-                <p className="text-xs font-bold text-slate-400 uppercase">Lojas Atendidas</p>
+                <p className="text-xs font-bold text-slate-400 uppercase">Clientes / Lojas</p>
                 <p className="text-3xl font-extrabold text-blue-600 mt-1">{lojas.length}</p>
               </div>
             </div>
@@ -212,7 +549,7 @@ export const AdminDashboard: React.FC = () => {
                 <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
                 <input
                   type="text"
-                  placeholder="Buscar por loja, nº da OS ou palavra-chave..."
+                  placeholder="Buscar por loja, OS-0001 ou palavra-chave..."
                   value={busca}
                   onChange={(e) => setBusca(e.target.value)}
                   className="w-full pl-10 pr-4 py-2 rounded-xl border border-slate-300 text-sm"
@@ -267,9 +604,9 @@ export const AdminDashboard: React.FC = () => {
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-extrabold uppercase text-slate-500">
-                      <th className="py-3.5 px-4">OS</th>
+                      <th className="py-3.5 px-4">Código OS</th>
                       <th className="py-3.5 px-4">Data / Duração</th>
-                      <th className="py-3.5 px-4">Loja</th>
+                      <th className="py-3.5 px-4">Cliente / Setor / Aparelho</th>
                       <th className="py-3.5 px-4">Técnico</th>
                       <th className="py-3.5 px-4">Serviço</th>
                       <th className="py-3.5 px-4">Status</th>
@@ -284,53 +621,66 @@ export const AdminDashboard: React.FC = () => {
                         </td>
                       </tr>
                     ) : (
-                      ordensFiltradas.map((os) => (
-                        <tr key={os.id} className="hover:bg-slate-50/80 transition">
-                          <td className="py-3.5 px-4 font-bold text-slate-900">
-                            #{String(os.numero_os).padStart(4, '0')}
-                          </td>
-                          <td className="py-3.5 px-4">
-                            <p className="text-xs font-medium text-slate-800">
-                              {formatarDataHora(os.criado_em)}
-                            </p>
-                            <p className="text-[11px] text-slate-400">
-                              Duração: {calcularDuracao(os.inicio_em, os.fim_em)}
-                            </p>
-                          </td>
-                          <td className="py-3.5 px-4 font-semibold text-slate-800">
-                            {os.lojas?.nome}
-                          </td>
-                          <td className="py-3.5 px-4 text-xs text-slate-600">{os.perfis?.nome}</td>
-                          <td className="py-3.5 px-4">
-                            <span
-                              className={`text-xs px-2.5 py-1 rounded-full font-semibold border ${
-                                SERVICO_LABELS[os.tipo_servico].badgeClass
-                              }`}
-                            >
-                              {SERVICO_LABELS[os.tipo_servico].label}
-                            </span>
-                          </td>
-                          <td className="py-3.5 px-4">
-                            {os.status === 'concluido' ? (
-                              <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full">
-                                <CheckCircle2 className="w-3.5 h-3.5" /> Concluído
+                      ordensFiltradas.map((os) => {
+                        const setorObj = setores.find((s) => s.id === os.setor_id);
+                        const aparelhoObj = aparelhos.find((a) => a.id === os.aparelho_id);
+                        return (
+                          <tr key={os.id} className="hover:bg-slate-50/80 transition">
+                            <td className="py-3.5 px-4 font-extrabold text-blue-700">
+                              {formatarCodigoOS(os)}
+                            </td>
+                            <td className="py-3.5 px-4">
+                              <p className="text-xs font-medium text-slate-800">
+                                {formatarDataHora(os.criado_em)}
+                              </p>
+                              <p className="text-[11px] text-slate-400">
+                                Duração: {calcularDuracao(os.inicio_em, os.fim_em)}
+                              </p>
+                            </td>
+                            <td className="py-3.5 px-4">
+                              <p className="font-semibold text-slate-800">{os.lojas?.nome}</p>
+                              {(setorObj || aparelhoObj) && (
+                                <p className="text-[11px] text-slate-500">
+                                  {setorObj ? `Setor: ${setorObj.nome}` : ''}
+                                  {setorObj && aparelhoObj ? ' • ' : ''}
+                                  {aparelhoObj ? `Aparelho: ${aparelhoObj.nome}` : ''}
+                                </p>
+                              )}
+                            </td>
+                            <td className="py-3.5 px-4 text-xs text-slate-600">
+                              {os.perfis?.nome}
+                            </td>
+                            <td className="py-3.5 px-4">
+                              <span
+                                className={`text-xs px-2.5 py-1 rounded-full font-semibold border ${
+                                  SERVICO_LABELS[os.tipo_servico].badgeClass
+                                }`}
+                              >
+                                {SERVICO_LABELS[os.tipo_servico].label}
                               </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 text-xs font-bold text-red-700 bg-red-50 px-2.5 py-1 rounded-full">
-                                <AlertTriangle className="w-3.5 h-3.5" /> Pendente
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-3.5 px-4 text-right">
-                            <button
-                              onClick={() => setOsSelecionada(os)}
-                              className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-600 hover:bg-blue-50 px-3 py-1.5 rounded-lg transition"
-                            >
-                              <Eye className="w-4 h-4" /> Ver OS / PDF
-                            </button>
-                          </td>
-                        </tr>
-                      ))
+                            </td>
+                            <td className="py-3.5 px-4">
+                              {os.status === 'concluido' ? (
+                                <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full">
+                                  <CheckCircle2 className="w-3.5 h-3.5" /> Concluído
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 text-xs font-bold text-red-700 bg-red-50 px-2.5 py-1 rounded-full">
+                                  <AlertTriangle className="w-3.5 h-3.5" /> Pendente
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-3.5 px-4 text-right">
+                              <button
+                                onClick={() => setOsSelecionada(os)}
+                                className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-600 hover:bg-blue-50 px-3 py-1.5 rounded-lg transition"
+                              >
+                                <Eye className="w-4 h-4" /> Ver OS / PDF
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
@@ -339,82 +689,415 @@ export const AdminDashboard: React.FC = () => {
           </>
         )}
 
+        {/* ================= ABA 2: CLIENTES, SETORES, APARELHOS E HISTÓRICO ================= */}
         {abaAtiva === 'lojas' && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
-              <h2 className="font-extrabold text-slate-900">Unidades Cadastradas ({lojas.length})</h2>
+            {/* Lista de Clientes / Lojas + Botão Novo Cliente */}
+            <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="font-extrabold text-slate-900">
+                  Clientes / Lojas ({lojas.length})
+                </h2>
+                <button
+                  onClick={() => setMostrarFormLoja((v) => !v)}
+                  className="inline-flex items-center gap-1 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl transition"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Novo Cliente
+                </button>
+              </div>
+
+              {mostrarFormLoja && (
+                <form
+                  onSubmit={cadastrarLoja}
+                  className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5"
+                >
+                  <p className="text-xs font-extrabold text-slate-800 uppercase">
+                    Cadastrar Novo Cliente
+                  </p>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Nome Fantasia / Loja *"
+                    value={novaLojaNome}
+                    onChange={(e) => setNovaLojaNome(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Razão Social (opcional)"
+                    value={novaLojaRazao}
+                    onChange={(e) => setNovaLojaRazao(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white"
+                  />
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      placeholder="CNPJ / CPF"
+                      value={novaLojaCnpj}
+                      onChange={(e) => setNovaLojaCnpj(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Telefone / WhatsApp"
+                      value={novaLojaTelefone}
+                      onChange={(e) => setNovaLojaTelefone(e.target.value)}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white"
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Endereço completo *"
+                    value={novaLojaEndereco}
+                    onChange={(e) => setNovaLojaEndereco(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white"
+                  />
+                  <input
+                    type="text"
+                    placeholder="Observações / Contato local"
+                    value={novaLojaObs}
+                    onChange={(e) => setNovaLojaObs(e.target.value)}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white"
+                  />
+                  <div className="flex justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setMostrarFormLoja(false)}
+                      className="px-3 py-1.5 text-xs font-semibold text-slate-600"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-4 py-1.5 bg-blue-600 text-white text-xs font-bold rounded-lg"
+                    >
+                      Salvar Cliente
+                    </button>
+                  </div>
+                </form>
+              )}
+
               <div className="divide-y max-h-[65vh] overflow-y-auto">
                 {lojas.map((loja) => {
                   const totalVisitas = ordens.filter((o) => o.loja_id === loja.id).length;
                   return (
-                    <button
+                    <div
                       key={loja.id}
-                      onClick={() => setLojaProntuario(loja)}
-                      className={`w-full text-left py-3 px-3 rounded-xl transition flex items-center justify-between ${
+                      className={`py-3 px-3 rounded-xl transition flex items-center justify-between gap-2 ${
                         lojaProntuario?.id === loja.id ? 'bg-blue-50' : 'hover:bg-slate-50'
                       }`}
                     >
-                      <div>
+                      <button
+                        onClick={() => {
+                          setLojaProntuario(loja);
+                          setFiltroAparelhoHistorico('todos');
+                        }}
+                        className="flex-1 text-left"
+                      >
                         <p className="font-bold text-sm text-slate-900">{loja.nome}</p>
-                        <p className="text-xs text-slate-500">{loja.endereco}</p>
+                        <p className="text-xs text-slate-500 line-clamp-1">{loja.endereco}</p>
+                      </button>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <span className="text-xs font-bold bg-slate-100 text-slate-700 px-2 py-1 rounded-lg">
+                          {totalVisitas} OS
+                        </span>
+                        <button
+                          onClick={() => removerLoja(loja)}
+                          title="Excluir cliente"
+                          className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg"
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </button>
                       </div>
-                      <span className="text-xs font-bold bg-slate-100 text-slate-700 px-2.5 py-1 rounded-lg">
-                        {totalVisitas} OS
-                      </span>
-                    </button>
+                    </div>
                   );
                 })}
               </div>
             </div>
 
+            {/* Prontuário Completo: Dados, Setores, Aparelhos e Histórico */}
             <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-6">
               {!lojaProntuario ? (
-                <div className="h-64 flex items-center justify-center text-sm text-slate-400">
-                  Selecione uma loja ao lado para visualizar o histórico completo de atendimentos.
+                <div className="h-64 flex items-center justify-center text-sm text-slate-400 text-center">
+                  Selecione um cliente ao lado ou clique em "+ Novo Cliente" para gerenciar setores,
+                  aparelhos e histórico de atendimentos.
                 </div>
               ) : (
-                <div className="space-y-4">
-                  <div className="border-b pb-4">
-                    <h3 className="text-xl font-extrabold text-slate-900">{lojaProntuario.nome}</h3>
-                    <p className="text-xs text-slate-500">{lojaProntuario.endereco}</p>
+                <div className="space-y-6">
+                  {/* Cabeçalho do Cliente */}
+                  <div className="border-b pb-4 flex flex-wrap items-start justify-between gap-4">
+                    <div>
+                      <h3 className="text-xl font-extrabold text-slate-900">
+                        {lojaProntuario.nome}
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-0.5">{lojaProntuario.endereco}</p>
+                      <div className="flex flex-wrap gap-3 mt-2 text-xs text-slate-600">
+                        {lojaProntuario.razao_social && (
+                          <span className="inline-flex items-center gap-1">
+                            <Building2 className="w-3.5 h-3.5 text-slate-400" />
+                            {lojaProntuario.razao_social}
+                          </span>
+                        )}
+                        {lojaProntuario.cnpj_cpf && (
+                          <span>CNPJ/CPF: {lojaProntuario.cnpj_cpf}</span>
+                        )}
+                        {lojaProntuario.telefone && (
+                          <span className="inline-flex items-center gap-1">
+                            <Phone className="w-3.5 h-3.5 text-slate-400" />
+                            {lojaProntuario.telefone}
+                          </span>
+                        )}
+                      </div>
+                      {lojaProntuario.observacoes && (
+                        <p className="text-xs text-amber-700 bg-amber-50 px-2.5 py-1 rounded-lg mt-2 inline-block">
+                          Obs.: {lojaProntuario.observacoes}
+                        </p>
+                      )}
+                    </div>
                   </div>
 
-                  <div className="space-y-3">
-                    {ordens
-                      .filter((o) => o.loja_id === lojaProntuario.id)
-                      .map((os) => (
-                        <div
-                          key={os.id}
-                          className="p-4 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-4"
-                        >
-                          <div>
-                            <div className="flex items-center gap-2">
-                              <span className="font-bold text-sm">
-                                OS #{String(os.numero_os).padStart(4, '0')}
-                              </span>
-                              <span
-                                className={`text-[11px] px-2 py-0.5 rounded-full font-bold border ${
-                                  SERVICO_LABELS[os.tipo_servico].badgeClass
-                                }`}
-                              >
-                                {SERVICO_LABELS[os.tipo_servico].label}
-                              </span>
-                            </div>
-                            <p className="text-xs text-slate-600 mt-1 line-clamp-2">
-                              {os.relatorio_texto}
-                            </p>
-                            <p className="text-[11px] text-slate-400 mt-1">
-                              {formatarDataHora(os.criado_em)} • Técnico: {os.perfis?.nome}
-                            </p>
-                          </div>
+                  {/* Setores e Aparelhos em 2 colunas */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    {/* Bloco Setores */}
+                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 space-y-3">
+                      <h4 className="text-xs font-extrabold uppercase text-slate-700 flex items-center gap-1.5">
+                        <Layers className="w-4 h-4 text-blue-600" /> Setores do Cliente (
+                        {setoresLojaAtual.length})
+                      </h4>
+
+                      <form onSubmit={cadastrarSetor} className="space-y-2">
+                        <input
+                          type="text"
+                          required
+                          placeholder="Nome do setor (ex.: Caixa, Estoque, Salão)"
+                          value={novoSetorNome}
+                          onChange={(e) => setNovoSetorNome(e.target.value)}
+                          className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                        />
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            placeholder="Descrição (opcional)"
+                            value={novoSetorDesc}
+                            onChange={(e) => setNovoSetorDesc(e.target.value)}
+                            className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                          />
                           <button
-                            onClick={() => setOsSelecionada(os)}
-                            className="text-xs font-bold text-blue-600 bg-white border px-3 py-1.5 rounded-lg shrink-0"
+                            type="submit"
+                            className="px-3 py-1.5 bg-blue-600 text-white text-xs font-bold rounded-lg shrink-0"
                           >
-                            Abrir OS
+                            + Setor
                           </button>
                         </div>
-                      ))}
+                      </form>
+
+                      <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                        {setoresLojaAtual.length === 0 ? (
+                          <p className="text-[11px] text-slate-400">Nenhum setor cadastrado.</p>
+                        ) : (
+                          setoresLojaAtual.map((s) => (
+                            <div
+                              key={s.id}
+                              className="flex items-center justify-between bg-white px-3 py-2 rounded-lg border border-slate-200 text-xs"
+                            >
+                              <div>
+                                <p className="font-bold text-slate-800">{s.nome}</p>
+                                {s.descricao && (
+                                  <p className="text-[11px] text-slate-400">{s.descricao}</p>
+                                )}
+                              </div>
+                              <button
+                                onClick={() => removerSetor(s.id)}
+                                className="text-slate-400 hover:text-red-600 p-1"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Bloco Aparelhos / Equipamentos */}
+                    <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 space-y-3">
+                      <h4 className="text-xs font-extrabold uppercase text-slate-700 flex items-center gap-1.5">
+                        <Cpu className="w-4 h-4 text-emerald-600" /> Aparelhos Instalados (
+                        {aparelhosLojaAtual.length})
+                      </h4>
+
+                      <form onSubmit={cadastrarAparelho} className="space-y-2">
+                        <div className="grid grid-cols-2 gap-2">
+                          <input
+                            type="text"
+                            required
+                            placeholder="Aparelho (ex.: PDV 01, Ar-Cond.) *"
+                            value={novoAparelhoNome}
+                            onChange={(e) => setNovoAparelhoNome(e.target.value)}
+                            className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Marca / Modelo"
+                            value={novoAparelhoModelo}
+                            onChange={(e) => setNovoAparelhoModelo(e.target.value)}
+                            className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                          />
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                          <input
+                            type="text"
+                            placeholder="Nº de Série"
+                            value={novoAparelhoSerie}
+                            onChange={(e) => setNovoAparelhoSerie(e.target.value)}
+                            className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Patrimônio"
+                            value={novoAparelhoPatrimonio}
+                            onChange={(e) => setNovoAparelhoPatrimonio(e.target.value)}
+                            className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                          />
+                        </div>
+                        <div className="flex gap-2">
+                          <select
+                            value={novoAparelhoSetorId}
+                            onChange={(e) => setNovoAparelhoSetorId(e.target.value)}
+                            className="flex-1 px-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                          >
+                            <option value="">Setor (opcional)</option>
+                            {setoresLojaAtual.map((s) => (
+                              <option key={s.id} value={s.id}>
+                                {s.nome}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="submit"
+                            className="px-3 py-1.5 bg-emerald-600 text-white text-xs font-bold rounded-lg shrink-0"
+                          >
+                            + Aparelho
+                          </button>
+                        </div>
+                      </form>
+
+                      <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                        {aparelhosLojaAtual.length === 0 ? (
+                          <p className="text-[11px] text-slate-400">Nenhum aparelho cadastrado.</p>
+                        ) : (
+                          aparelhosLojaAtual.map((ap) => {
+                            const setorAp = setoresLojaAtual.find((s) => s.id === ap.setor_id);
+                            return (
+                              <div
+                                key={ap.id}
+                                className="flex items-center justify-between bg-white px-3 py-2 rounded-lg border border-slate-200 text-xs"
+                              >
+                                <div>
+                                  <p className="font-bold text-slate-800">
+                                    {ap.nome}{' '}
+                                    {ap.marca_modelo && (
+                                      <span className="font-normal text-slate-500">
+                                        ({ap.marca_modelo})
+                                      </span>
+                                    )}
+                                  </p>
+                                  <p className="text-[11px] text-slate-400">
+                                    {setorAp ? `Setor: ${setorAp.nome} • ` : ''}
+                                    {ap.numero_serie ? `S/N: ${ap.numero_serie} ` : ''}
+                                    {ap.patrimonio ? `• Pat.: ${ap.patrimonio}` : ''}
+                                  </p>
+                                </div>
+                                <button
+                                  onClick={() => removerAparelho(ap.id)}
+                                  className="text-slate-400 hover:text-red-600 p-1"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            );
+                          })
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Histórico de Atendimentos do Cliente / Aparelho */}
+                  <div className="space-y-3 pt-2 border-t">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h4 className="text-sm font-extrabold text-slate-900">
+                        Histórico de Ordens de Serviço ({historicoLojaAtual.length})
+                      </h4>
+
+                      {aparelhosLojaAtual.length > 0 && (
+                        <select
+                          value={filtroAparelhoHistorico}
+                          onChange={(e) => setFiltroAparelhoHistorico(e.target.value)}
+                          className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                        >
+                          <option value="todos">Todos os Aparelhos</option>
+                          {aparelhosLojaAtual.map((ap) => (
+                            <option key={ap.id} value={ap.id}>
+                              Histórico: {ap.nome}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                    </div>
+
+                    {historicoLojaAtual.length === 0 ? (
+                      <p className="text-xs text-slate-400 py-4 text-center">
+                        Nenhum atendimento registrado para este filtro ainda.
+                      </p>
+                    ) : (
+                      historicoLojaAtual.map((os) => {
+                        const setorOs = setoresLojaAtual.find((s) => s.id === os.setor_id);
+                        const aparelhoOs = aparelhosLojaAtual.find((a) => a.id === os.aparelho_id);
+                        return (
+                          <div
+                            key={os.id}
+                            className="p-4 rounded-xl border border-slate-200 bg-slate-50 flex items-center justify-between gap-4"
+                          >
+                            <div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className="font-extrabold text-sm text-blue-700">
+                                  {formatarCodigoOS(os)}
+                                </span>
+                                <span
+                                  className={`text-[11px] px-2 py-0.5 rounded-full font-bold border ${
+                                    SERVICO_LABELS[os.tipo_servico].badgeClass
+                                  }`}
+                                >
+                                  {SERVICO_LABELS[os.tipo_servico].label}
+                                </span>
+                                {setorOs && (
+                                  <span className="text-[11px] bg-slate-200 text-slate-700 px-2 py-0.5 rounded-full font-semibold">
+                                    {setorOs.nome}
+                                  </span>
+                                )}
+                                {aparelhoOs && (
+                                  <span className="text-[11px] bg-emerald-100 text-emerald-800 px-2 py-0.5 rounded-full font-semibold">
+                                    {aparelhoOs.nome}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs text-slate-600 mt-1.5 line-clamp-2">
+                                {os.relatorio_texto}
+                              </p>
+                              <p className="text-[11px] text-slate-400 mt-1">
+                                {formatarDataHora(os.criado_em)} • Técnico: {os.perfis?.nome}
+                              </p>
+                            </div>
+                            <button
+                              onClick={() => setOsSelecionada(os)}
+                              className="text-xs font-bold text-blue-600 bg-white border px-3 py-1.5 rounded-lg shrink-0"
+                            >
+                              Abrir OS
+                            </button>
+                          </div>
+                        );
+                      })
+                    )}
                   </div>
                 </div>
               )}
@@ -422,6 +1105,278 @@ export const AdminDashboard: React.FC = () => {
           </div>
         )}
 
+        {/* ================= ABA 3: TÉCNICOS EM TEMPO REAL ================= */}
+        {abaAtiva === 'mapa' && (
+          <div className="space-y-4">
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h2 className="text-lg font-extrabold text-slate-900 flex items-center gap-2">
+                  <MapPin className="w-5 h-5 text-blue-600" /> Localização dos Técnicos em Tempo
+                  Real
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Acompanhe a posição GPS atualizada automaticamente enquanto os técnicos operam em
+                  campo.
+                </p>
+              </div>
+              <button
+                onClick={carregarTudo}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 text-white text-xs font-bold rounded-xl"
+              >
+                <RefreshCw className="w-3.5 h-3.5" /> Atualizar Agora
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {tecnicos
+                .filter((t) => t.role === 'tecnico')
+                .map((tec) => {
+                  const loc = localizacoes.find((l) => l.tecnico_id === tec.id);
+                  return (
+                    <div
+                      key={tec.id}
+                      className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4 shadow-sm"
+                    >
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <p className="font-extrabold text-slate-900">{tec.nome}</p>
+                          <p className="text-xs text-slate-400">Técnico em Campo</p>
+                        </div>
+                        {loc ? (
+                          <span
+                            className={`text-xs font-bold px-2.5 py-1 rounded-full ${
+                              loc.em_atendimento
+                                ? 'bg-amber-100 text-amber-800'
+                                : 'bg-emerald-100 text-emerald-700'
+                            }`}
+                          >
+                            {loc.em_atendimento ? 'Em Atendimento' : 'Online / Disponível'}
+                          </span>
+                        ) : (
+                          <span className="text-xs font-semibold px-2.5 py-1 rounded-full bg-slate-100 text-slate-500">
+                            Sem sinal GPS
+                          </span>
+                        )}
+                      </div>
+
+                      {loc ? (
+                        <>
+                          <div className="rounded-xl overflow-hidden border border-slate-200 h-44 bg-slate-100">
+                            <iframe
+                              title={`Mapa ${tec.nome}`}
+                              width="100%"
+                              height="100%"
+                              frameBorder="0"
+                              src={`https://www.openstreetmap.org/export/embed.html?bbox=${
+                                loc.longitude - 0.008
+                              }%2C${loc.latitude - 0.006}%2C${loc.longitude + 0.008}%2C${
+                                loc.latitude + 0.006
+                              }&layer=mapnik&marker=${loc.latitude}%2C${loc.longitude}`}
+                            />
+                          </div>
+
+                          <div className="text-xs text-slate-600 space-y-1">
+                            {loc.loja_atual_nome && (
+                              <p className="font-semibold text-slate-800">
+                                Local: {loc.loja_atual_nome}
+                              </p>
+                            )}
+                            <p>
+                              Coordenadas: {loc.latitude.toFixed(5)}, {loc.longitude.toFixed(5)}
+                            </p>
+                            <p className="text-[11px] text-slate-400">
+                              Última leitura: {formatarDataHora(loc.atualizado_em)}
+                            </p>
+                          </div>
+
+                          <a
+                            href={`https://www.google.com/maps?q=${loc.latitude},${loc.longitude}`}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="w-full inline-flex items-center justify-center gap-1.5 py-2 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold rounded-xl transition"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" /> Abrir no Google Maps
+                          </a>
+                        </>
+                      ) : (
+                        <div className="h-44 rounded-xl border border-dashed border-slate-200 flex items-center justify-center text-xs text-slate-400 text-center px-4">
+                          Aguardando o técnico abrir o aplicativo no celular com localização
+                          ativada.
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+            </div>
+          </div>
+        )}
+
+        {/* ================= ABA 4: GRÁFICOS E INDICADORES ================= */}
+        {abaAtiva === 'graficos' && (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            {/* Ranking de Lojas com Mais Chamados */}
+            <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+              <div>
+                <h3 className="font-extrabold text-slate-900">
+                  Volume de Atendimentos por Loja / Cliente
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Comparativo de Ordens de Serviço e pendências por unidade.
+                </p>
+              </div>
+
+              <div className="space-y-3">
+                {rankingLojas.length === 0 ? (
+                  <p className="text-xs text-slate-400">Nenhuma loja cadastrada ainda.</p>
+                ) : (
+                  rankingLojas.map(({ loja, total, pendentes }) => (
+                    <div key={loja.id} className="space-y-1">
+                      <div className="flex justify-between text-xs font-bold">
+                        <span className="text-slate-800">{loja.nome}</span>
+                        <span className="text-slate-600">
+                          {total} OS {pendentes > 0 ? `(${pendentes} pendente)` : ''}
+                        </span>
+                      </div>
+                      <div className="w-full h-3 bg-slate-100 rounded-full overflow-hidden">
+                        <div
+                          className="h-full bg-blue-600 rounded-full transition-all"
+                          style={{ width: `${(total / maxOsLoja) * 100}%` }}
+                        />
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+
+            {/* Distribuição por Tipo de Serviço e Técnico */}
+            <div className="space-y-6">
+              <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+                <h3 className="font-extrabold text-slate-900">OS por Tipo de Serviço</h3>
+                <div className="space-y-3">
+                  {(Object.keys(SERVICO_LABELS) as TipoServico[]).map((tipo) => {
+                    const qtd = ordens.filter((o) => o.tipo_servico === tipo).length;
+                    const pct = ordens.length > 0 ? Math.round((qtd / ordens.length) * 100) : 0;
+                    return (
+                      <div key={tipo} className="space-y-1">
+                        <div className="flex justify-between text-xs font-bold">
+                          <span>{SERVICO_LABELS[tipo].label}</span>
+                          <span>
+                            {qtd} ({pct}%)
+                          </span>
+                        </div>
+                        <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-emerald-500 rounded-full"
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
+                <h3 className="font-extrabold text-slate-900">Produtividade por Técnico</h3>
+                <div className="space-y-2.5">
+                  {tecnicos
+                    .filter((t) => t.role === 'tecnico')
+                    .map((tec) => {
+                      const qtd = ordens.filter((o) => o.tecnico_id === tec.id).length;
+                      return (
+                        <div
+                          key={tec.id}
+                          className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs"
+                        >
+                          <span className="font-bold text-slate-800">{tec.nome}</span>
+                          <span className="font-extrabold text-blue-700 bg-blue-50 px-3 py-1 rounded-full">
+                            {qtd} OS realizadas
+                          </span>
+                        </div>
+                      );
+                    })}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ================= ABA 5: CATÁLOGO DE INSUMOS ================= */}
+        {abaAtiva === 'insumos' && (
+          <div className="bg-white rounded-2xl border border-slate-200 p-6 max-w-4xl space-y-5">
+            <div>
+              <h2 className="text-lg font-extrabold text-slate-900">
+                Catálogo de Peças e Insumos dos Técnicos
+              </h2>
+              <p className="text-xs text-slate-500">
+                Todos os itens listados aqui ficam disponíveis para seleção rápida na tela do
+                técnico.
+              </p>
+            </div>
+
+            <form onSubmit={adicionarInsumo} className="flex flex-wrap gap-2">
+              <input
+                type="text"
+                required
+                placeholder="Nome da peça ou material (ex.: Cabo Cat6, Fonte 12V)..."
+                value={novoInsumoNome}
+                onChange={(e) => setNovoInsumoNome(e.target.value)}
+                className="flex-1 min-w-[220px] px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
+              />
+              <select
+                value={novoInsumoCategoria}
+                onChange={(e) => setNovoInsumoCategoria(e.target.value)}
+                className="px-3 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"
+              >
+                <option value="Rede e Dados">Rede e Dados</option>
+                <option value="Elétrica e Energia">Elétrica e Energia</option>
+                <option value="Fixação e Acabamento">Fixação e Acabamento</option>
+                <option value="Periféricos e Equipamentos">Periféricos e Equipamentos</option>
+                <option value="Segurança e CFTV">Segurança e CFTV</option>
+                <option value="Geral">Geral</option>
+              </select>
+              <input
+                type="text"
+                placeholder="Unid. (un, m, kit)"
+                value={novoInsumoUnidade}
+                onChange={(e) => setNovoInsumoUnidade(e.target.value)}
+                className="w-28 px-3 py-2.5 rounded-xl border border-slate-300 text-sm"
+              />
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 bg-blue-600 text-white text-xs font-bold rounded-xl"
+              >
+                <Plus className="w-4 h-4" /> Adicionar Item
+              </button>
+            </form>
+
+            <div className="divide-y border rounded-xl overflow-hidden">
+              {insumos.map((item) => (
+                <div
+                  key={item.id}
+                  className="flex items-center justify-between px-4 py-3 bg-slate-50 text-sm"
+                >
+                  <div>
+                    <span className="font-bold text-slate-800">{item.nome}</span>
+                    <span className="ml-2 text-[11px] font-semibold bg-slate-200 text-slate-700 px-2 py-0.5 rounded-full">
+                      {item.categoria} ({item.unidade})
+                    </span>
+                  </div>
+                  <button
+                    onClick={() => removerInsumo(item.id)}
+                    className="text-slate-400 hover:text-red-600 p-1"
+                    title="Remover insumo"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* ================= ABA 6: CHECKLISTS ================= */}
         {abaAtiva === 'checklists' && (
           <div className="bg-white rounded-2xl border border-slate-200 p-6 max-w-3xl space-y-5">
             <div>
