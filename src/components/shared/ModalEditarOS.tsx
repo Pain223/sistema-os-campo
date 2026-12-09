@@ -23,6 +23,7 @@ import {
   OSFoto,
 } from '../../types/database';
 import { SERVICO_LABELS, dataUrlToBlob } from '../../lib/utils';
+import { registrarLog } from '../../lib/auditoria';
 import { SignaturePad } from './SignaturePad';
 
 export interface OrdemServicoEditavel extends OrdemServico {
@@ -175,11 +176,18 @@ export const ModalEditarOS: React.FC<ModalEditarOSProps> = ({ os, onClose, onSal
 
     setExcluindo(true);
     try {
-      // Remove registros de fotos vinculadas antes de apagar a OS
       await supabase.from('os_fotos').delete().eq('os_id', os.id);
 
       const { error } = await supabase.from('ordens_servico').delete().eq('id', os.id);
       if (error) throw error;
+
+      const nomeLoja = lojas.find((l) => l.id === lojaId)?.nome || os.lojas?.nome || 'Loja';
+      await registrarLog({
+        evento: 'delete',
+        modulo: 'os',
+        descricao: `Excluiu a ${codigoOS} da loja "${nomeLoja}".`,
+        detalhes: { os_id: os.id, codigo_os: codigoOS, loja_id: lojaId },
+      });
 
       onSalvo();
       onClose();
@@ -268,6 +276,21 @@ export const ModalEditarOS: React.FC<ModalEditarOSProps> = ({ os, onClose, onSal
 
       await uploadNovasFotos(novasFotosAntes, 'antes');
       await uploadNovasFotos(novasFotosDepois, 'depois');
+
+      const nomeLoja = lojas.find((l) => l.id === lojaId)?.nome || os.lojas?.nome || 'Loja';
+      await registrarLog({
+        evento: 'update',
+        modulo: 'os',
+        descricao: `Editou a ${codigoOS} (${SERVICO_LABELS[tipoServico].label} • ${
+          statusOS === 'concluido' ? 'Concluído' : 'Pendente'
+        }) da loja "${nomeLoja}".`,
+        detalhes: {
+          os_id: os.id,
+          codigo_os: codigoOS.trim(),
+          loja_id: lojaId,
+          status: statusOS,
+        },
+      });
 
       onSalvo();
       onClose();

@@ -14,6 +14,7 @@ import {
 import { supabase } from '../../lib/supabase';
 import { Loja, Perfil, TipoServico } from '../../types/database';
 import { SERVICO_LABELS } from '../../lib/utils';
+import { registrarLog } from '../../lib/auditoria';
 
 export interface Agendamento {
   id: string;
@@ -90,23 +91,44 @@ export const AgendaAdmin: React.FC<AgendaAdminProps> = ({ lojas, tecnicos }) => 
     if (!lojaId || !titulo.trim() || !dataAgendada) return;
 
     setSalvando(true);
-    const { error } = await supabase.from('agendamentos').insert({
-      loja_id: lojaId,
-      tecnico_id: tecnicoId || null,
-      titulo: titulo.trim(),
-      tipo_servico: tipoServico,
-      data_agendada: dataAgendada,
-      hora_inicio: horaInicio || '09:00',
-      hora_fim: horaFim || null,
-      observacoes: observacoes.trim() || null,
-      status: 'agendado',
-    });
+    const { data: criado, error } = await supabase
+      .from('agendamentos')
+      .insert({
+        loja_id: lojaId,
+        tecnico_id: tecnicoId || null,
+        titulo: titulo.trim(),
+        tipo_servico: tipoServico,
+        data_agendada: dataAgendada,
+        hora_inicio: horaInicio || '09:00',
+        hora_fim: horaFim || null,
+        observacoes: observacoes.trim() || null,
+        status: 'agendado',
+      })
+      .select('*, lojas(nome, endereco), perfis(nome)')
+      .single();
     setSalvando(false);
 
     if (error) {
       alert('Erro ao salvar agendamento. Verifique se a tabela agendamentos foi criada no Supabase.');
       return;
     }
+
+    const nomeLoja =
+      (criado as Agendamento | null)?.lojas?.nome ||
+      lojas.find((l) => l.id === lojaId)?.nome ||
+      'Cliente';
+    registrarLog({
+      evento: 'create',
+      modulo: 'agenda',
+      descricao: `Agendou "${titulo.trim()}" para "${nomeLoja}" em ${dataAgendada} às ${
+        horaInicio || '09:00'
+      }.`,
+      detalhes: {
+        agendamento_id: (criado as Agendamento | null)?.id || null,
+        loja_id: lojaId,
+        data_agendada: dataAgendada,
+      },
+    });
 
     setTitulo('');
     setObservacoes('');
@@ -117,6 +139,7 @@ export const AgendaAdmin: React.FC<AgendaAdminProps> = ({ lojas, tecnicos }) => 
   };
 
   const atualizarStatus = async (id: string, novoStatus: 'agendado' | 'concluido' | 'cancelado') => {
+    const alvo = agendamentos.find((a) => a.id === id);
     const { error } = await supabase
       .from('agendamentos')
       .update({ status: novoStatus })
@@ -126,18 +149,34 @@ export const AgendaAdmin: React.FC<AgendaAdminProps> = ({ lojas, tecnicos }) => 
       setAgendamentos((prev) =>
         prev.map((ag) => (ag.id === id ? { ...ag, status: novoStatus } : ag))
       );
+      registrarLog({
+        evento: 'update',
+        modulo: 'agenda',
+        descricao: `Marcou o agendamento "${alvo?.titulo || id}" (${
+          alvo?.lojas?.nome || 'Cliente'
+        }) como ${novoStatus}.`,
+        detalhes: { agendamento_id: id, status: novoStatus },
+      });
     }
   };
 
   const excluirAgendamento = async (id: string) => {
     if (!window.confirm('Deseja excluir este agendamento?')) return;
+    const alvo = agendamentos.find((a) => a.id === id);
     const { error } = await supabase.from('agendamentos').delete().eq('id', id);
     if (!error) {
       setAgendamentos((prev) => prev.filter((ag) => ag.id !== id));
+      registrarLog({
+        evento: 'delete',
+        modulo: 'agenda',
+        descricao: `Excluiu o agendamento "${alvo?.titulo || id}" (${
+          alvo?.lojas?.nome || 'Cliente'
+        }).`,
+        detalhes: { agendamento_id: id },
+      });
     }
   };
 
-  // Navegação de datas conforme o modo (Dia / Semana / Mês)
   const navegarPeriodo = (direcao: -1 | 1) => {
     const base = parseDataISO(dataReferencia);
     if (modo === 'dia') {
@@ -150,7 +189,6 @@ export const AgendaAdmin: React.FC<AgendaAdminProps> = ({ lojas, tecnicos }) => 
     setDataReferencia(formatarDataISO(base));
   };
 
-  // Cálculo dos dias da semana (Domingo a Sábado)
   const obterDiasDaSemana = (iso: string): Date[] => {
     const base = parseDataISO(iso);
     const diaSemana = base.getDay();
@@ -163,7 +201,6 @@ export const AgendaAdmin: React.FC<AgendaAdminProps> = ({ lojas, tecnicos }) => 
     });
   };
 
-  // Cálculo dos dias do mês (grade do calendário)
   const obterDiasDoMes = (iso: string): (Date | null)[] => {
     const base = parseDataISO(iso);
     const ano = base.getFullYear();
@@ -217,7 +254,6 @@ export const AgendaAdmin: React.FC<AgendaAdminProps> = ({ lojas, tecnicos }) => 
 
   return (
     <div className="space-y-5">
-      {/* Cabeçalho e Controles */}
       <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-lg font-extrabold text-slate-900 flex items-center gap-2">
@@ -229,7 +265,6 @@ export const AgendaAdmin: React.FC<AgendaAdminProps> = ({ lojas, tecnicos }) => 
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Seletor Dia / Semana / Mês */}
           <div className="inline-flex bg-slate-100 p-1 rounded-xl border border-slate-200">
             {(['dia', 'semana', 'mes'] as ModoVisao[]).map((m) => (
               <button
@@ -260,7 +295,6 @@ export const AgendaAdmin: React.FC<AgendaAdminProps> = ({ lojas, tecnicos }) => 
         </div>
       </div>
 
-      {/* Formulário de Novo Agendamento */}
       {mostrarForm && (
         <form
           onSubmit={criarAgendamento}
@@ -408,7 +442,6 @@ export const AgendaAdmin: React.FC<AgendaAdminProps> = ({ lojas, tecnicos }) => 
         </form>
       )}
 
-      {/* Barra de Navegação do Período */}
       <div className="bg-white px-5 py-3 rounded-2xl border border-slate-200 flex items-center justify-between gap-2">
         <button
           type="button"
@@ -446,7 +479,6 @@ export const AgendaAdmin: React.FC<AgendaAdminProps> = ({ lojas, tecnicos }) => 
         </div>
       ) : (
         <>
-          {/* ================= VISÃO DIÁRIA ================= */}
           {modo === 'dia' && (
             <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3">
               {agendamentosDoDia.length === 0 ? (
@@ -528,7 +560,6 @@ export const AgendaAdmin: React.FC<AgendaAdminProps> = ({ lojas, tecnicos }) => 
             </div>
           )}
 
-          {/* ================= VISÃO SEMANAL ================= */}
           {modo === 'semana' && (
             <div className="grid grid-cols-1 md:grid-cols-7 gap-3">
               {diasSemana.map((diaObj) => {
@@ -598,7 +629,6 @@ export const AgendaAdmin: React.FC<AgendaAdminProps> = ({ lojas, tecnicos }) => 
             </div>
           )}
 
-          {/* ================= VISÃO MENSAL ================= */}
           {modo === 'mes' && (
             <div className="bg-white rounded-2xl border border-slate-200 p-4 overflow-x-auto">
               <div className="min-w-[640px]">

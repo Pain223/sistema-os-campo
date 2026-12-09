@@ -1,3 +1,4 @@
+
 import React, { useEffect, useState } from 'react';
 import {
   LogOut,
@@ -23,6 +24,7 @@ import {
   Pencil,
   Calendar,
   Users,
+  ShieldCheck,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -34,6 +36,11 @@ import {
   Perfil,
 } from '../types/database';
 import { SERVICO_LABELS, formatarDataHora, calcularDuracao } from '../lib/utils';
+import {
+  isEmailAuditoriaAutorizado,
+  registrarLog,
+  TipoEventoAuditoria,
+} from '../lib/auditoria';
 import { ModalComprovanteOS } from '../components/shared/ModalComprovanteOS';
 import { ModalEditarOS, OrdemServicoEditavel } from '../components/shared/ModalEditarOS';
 import { AgendaAdmin } from '../components/admin/AgendaAdmin';
@@ -90,10 +97,40 @@ interface InsumoItem {
   ativo: boolean;
 }
 
+interface AuditoriaLogItem {
+  id: string;
+  usuario_id: string | null;
+  usuario_email: string;
+  usuario_nome: string | null;
+  evento: TipoEventoAuditoria;
+  modulo: string;
+  descricao: string;
+  detalhes: Record<string, unknown> | null;
+  criado_em: string;
+}
+
+const EVENTO_BADGE: Record<TipoEventoAuditoria, { label: string; badgeClass: string }> = {
+  login: { label: 'Entrada', badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  logout: { label: 'Saída', badgeClass: 'bg-slate-100 text-slate-700 border-slate-200' },
+  create: { label: 'Criação', badgeClass: 'bg-blue-50 text-blue-700 border-blue-200' },
+  update: { label: 'Alteração', badgeClass: 'bg-amber-50 text-amber-800 border-amber-200' },
+  delete: { label: 'Exclusão', badgeClass: 'bg-red-50 text-red-700 border-red-200' },
+};
+
 export const AdminDashboard: React.FC = () => {
-  const { perfil, signOut } = useAuth();
+  const { session, perfil, signOut } = useAuth();
+  const podeVerAuditoria = isEmailAuditoriaAutorizado(session?.user?.email);
+
   const [abaAtiva, setAbaAtiva] = useState<
-    'relatorios' | 'agenda' | 'lojas' | 'equipe' | 'mapa' | 'graficos' | 'insumos' | 'checklists'
+    | 'relatorios'
+    | 'agenda'
+    | 'lojas'
+    | 'equipe'
+    | 'mapa'
+    | 'graficos'
+    | 'insumos'
+    | 'checklists'
+    | 'auditoria'
   >('relatorios');
 
   const [ordens, setOrdens] = useState<OrdemServicoExpandida[]>([]);
@@ -104,6 +141,13 @@ export const AdminDashboard: React.FC = () => {
   const [aparelhos, setAparelhos] = useState<LojaAparelho[]>([]);
   const [localizacoes, setLocalizacoes] = useState<TecnicoLocalizacao[]>([]);
   const [insumos, setInsumos] = useState<InsumoItem[]>([]);
+
+  // Logs de Auditoria (exclusivo mb4571339@gmail.com)
+  const [logsAuditoria, setLogsAuditoria] = useState<AuditoriaLogItem[]>([]);
+  const [carregandoLogs, setCarregandoLogs] = useState(false);
+  const [buscaLog, setBuscaLog] = useState('');
+  const [filtroEventoLog, setFiltroEventoLog] = useState<string>('todos');
+  const [filtroModuloLog, setFiltroModuloLog] = useState<string>('todos');
 
   // Filtros de OS
   const [busca, setBusca] = useState('');
@@ -150,6 +194,21 @@ export const AdminDashboard: React.FC = () => {
   const formatarCodigoOS = (os: OrdemServicoExpandida) =>
     os.codigo_os || `OS-${String(os.numero_os).padStart(4, '0')}`;
 
+  const carregarLogsAuditoria = async () => {
+    if (!podeVerAuditoria) return;
+    setCarregandoLogs(true);
+    const { data, error } = await supabase
+      .from('auditoria_logs')
+      .select('*')
+      .order('criado_em', { ascending: false })
+      .limit(200);
+
+    if (!error && data) {
+      setLogsAuditoria(data as AuditoriaLogItem[]);
+    }
+    setCarregandoLogs(false);
+  };
+
   const carregarTudo = async () => {
     const [
       { data: osData },
@@ -182,6 +241,10 @@ export const AdminDashboard: React.FC = () => {
     if (aparelhosData) setAparelhos(aparelhosData as LojaAparelho[]);
     if (locData) setLocalizacoes(locData as TecnicoLocalizacao[]);
     if (insumosData) setInsumos(insumosData as InsumoItem[]);
+
+    if (podeVerAuditoria) {
+      carregarLogsAuditoria();
+    }
   };
 
   useEffect(() => {
@@ -209,7 +272,13 @@ export const AdminDashboard: React.FC = () => {
     return () => {
       supabase.removeChannel(canalLoc);
     };
-  }, []);
+  }, [podeVerAuditoria]);
+
+  useEffect(() => {
+    if (abaAtiva === 'auditoria' && podeVerAuditoria) {
+      carregarLogsAuditoria();
+    }
+  }, [abaAtiva, podeVerAuditoria]);
 
   // --- AÇÕES DE LOJAS / CLIENTES ---
   const cadastrarLoja = async (e: React.FormEvent) => {
@@ -233,6 +302,12 @@ export const AdminDashboard: React.FC = () => {
       const nova = data as LojaExpandida;
       setLojas((prev) => [...prev, nova].sort((a, b) => a.nome.localeCompare(b.nome)));
       setLojaProntuario(nova);
+      registrarLog({
+        evento: 'create',
+        modulo: 'lojas',
+        descricao: `Cadastrou o cliente/loja "${nova.nome}".`,
+        detalhes: { loja_id: nova.id, endereco: nova.endereco },
+      });
       setNovaLojaNome('');
       setNovaLojaRazao('');
       setNovaLojaCnpj('');
@@ -254,6 +329,12 @@ export const AdminDashboard: React.FC = () => {
       setLojas((prev) => prev.filter((l) => l.id !== loja.id));
       setOrdens((prev) => prev.filter((o) => o.loja_id !== loja.id));
       if (lojaProntuario?.id === loja.id) setLojaProntuario(null);
+      registrarLog({
+        evento: 'delete',
+        modulo: 'lojas',
+        descricao: `Excluiu o cliente/loja "${loja.nome}".`,
+        detalhes: { loja_id: loja.id },
+      });
     }
   };
 
@@ -273,15 +354,31 @@ export const AdminDashboard: React.FC = () => {
       .single();
 
     if (!error && data) {
-      setSetores((prev) => [...prev, data as LojaSetor]);
+      const novoSetor = data as LojaSetor;
+      setSetores((prev) => [...prev, novoSetor]);
+      registrarLog({
+        evento: 'create',
+        modulo: 'setores',
+        descricao: `Criou o setor "${novoSetor.nome}" na loja "${lojaProntuario.nome}".`,
+        detalhes: { setor_id: novoSetor.id, loja_id: lojaProntuario.id },
+      });
       setNovoSetorNome('');
       setNovoSetorDesc('');
     }
   };
 
   const removerSetor = async (id: string) => {
+    const setorAlvo = setores.find((s) => s.id === id);
     await supabase.from('loja_setores').delete().eq('id', id);
     setSetores((prev) => prev.filter((s) => s.id !== id));
+    registrarLog({
+      evento: 'delete',
+      modulo: 'setores',
+      descricao: `Removeu o setor "${setorAlvo?.nome || id}"${
+        lojaProntuario ? ` da loja "${lojaProntuario.nome}"` : ''
+      }.`,
+      detalhes: { setor_id: id },
+    });
   };
 
   // --- AÇÕES DE APARELHOS / EQUIPAMENTOS ---
@@ -304,7 +401,14 @@ export const AdminDashboard: React.FC = () => {
       .single();
 
     if (!error && data) {
-      setAparelhos((prev) => [...prev, data as LojaAparelho]);
+      const novoAp = data as LojaAparelho;
+      setAparelhos((prev) => [...prev, novoAp]);
+      registrarLog({
+        evento: 'create',
+        modulo: 'aparelhos',
+        descricao: `Cadastrou ${novoAp.quantidade}x "${novoAp.nome}" na loja "${lojaProntuario.nome}".`,
+        detalhes: { aparelho_id: novoAp.id, loja_id: lojaProntuario.id },
+      });
       setNovoAparelhoNome('');
       setNovoAparelhoModelo('');
       setNovoAparelhoQtd(1);
@@ -325,13 +429,30 @@ export const AdminDashboard: React.FC = () => {
       setAparelhos((prev) =>
         prev.map((item) => (item.id === ap.id ? { ...item, quantidade: novaQtd } : item))
       );
+      registrarLog({
+        evento: 'update',
+        modulo: 'aparelhos',
+        descricao: `Alterou quantidade de "${ap.nome}" para ${novaQtd}x${
+          lojaProntuario ? ` na loja "${lojaProntuario.nome}"` : ''
+        }.`,
+        detalhes: { aparelho_id: ap.id, quantidade_nova: novaQtd },
+      });
     }
   };
 
   const removerAparelho = async (id: string) => {
+    const apAlvo = aparelhos.find((a) => a.id === id);
     await supabase.from('loja_aparelhos').delete().eq('id', id);
     setAparelhos((prev) => prev.filter((a) => a.id !== id));
     if (filtroAparelhoHistorico === id) setFiltroAparelhoHistorico('todos');
+    registrarLog({
+      evento: 'delete',
+      modulo: 'aparelhos',
+      descricao: `Removeu o equipamento "${apAlvo?.nome || id}"${
+        lojaProntuario ? ` da loja "${lojaProntuario.nome}"` : ''
+      }.`,
+      detalhes: { aparelho_id: id },
+    });
   };
 
   // --- AÇÕES DE INSUMOS ---
@@ -350,14 +471,28 @@ export const AdminDashboard: React.FC = () => {
       .single();
 
     if (!error && data) {
-      setInsumos((prev) => [...prev, data as InsumoItem]);
+      const novoIns = data as InsumoItem;
+      setInsumos((prev) => [...prev, novoIns]);
+      registrarLog({
+        evento: 'create',
+        modulo: 'insumos',
+        descricao: `Adicionou o insumo "${novoIns.nome}" (${novoIns.categoria}).`,
+        detalhes: { insumo_id: novoIns.id },
+      });
       setNovoInsumoNome('');
     }
   };
 
   const removerInsumo = async (id: string) => {
+    const insAlvo = insumos.find((i) => i.id === id);
     await supabase.from('insumos_catalogo').delete().eq('id', id);
     setInsumos((prev) => prev.filter((i) => i.id !== id));
+    registrarLog({
+      evento: 'delete',
+      modulo: 'insumos',
+      descricao: `Removeu o insumo "${insAlvo?.nome || id}".`,
+      detalhes: { insumo_id: id },
+    });
   };
 
   // --- AÇÕES DE CHECKLIST ---
@@ -376,13 +511,26 @@ export const AdminDashboard: React.FC = () => {
 
     if (!error && data) {
       setTemplates((prev) => [...prev, data]);
+      registrarLog({
+        evento: 'create',
+        modulo: 'checklists',
+        descricao: `Adicionou item de checklist "${data.descricao_item}" em ${SERVICO_LABELS[tipoChecklistEdit].label}.`,
+        detalhes: { template_id: data.id, tipo_servico: tipoChecklistEdit },
+      });
       setNovoItemTexto('');
     }
   };
 
   const removerTemplateChecklist = async (id: string) => {
+    const itemAlvo = templates.find((t) => t.id === id);
     await supabase.from('checklist_templates').delete().eq('id', id);
     setTemplates((prev) => prev.filter((t) => t.id !== id));
+    registrarLog({
+      evento: 'delete',
+      modulo: 'checklists',
+      descricao: `Removeu item de checklist "${itemAlvo?.descricao_item || id}".`,
+      detalhes: { template_id: id },
+    });
   };
 
   const exportarCSV = () => {
@@ -434,6 +582,19 @@ export const AdminDashboard: React.FC = () => {
     const matchStatus = filtroStatus === 'todos' || os.status === filtroStatus;
     const matchTecnico = filtroTecnico === 'todos' || os.tecnico_id === filtroTecnico;
     return matchBusca && matchServico && matchStatus && matchTecnico;
+  });
+
+  const logsFiltrados = logsAuditoria.filter((log) => {
+    const termo = buscaLog.toLowerCase();
+    const matchBusca =
+      !termo ||
+      (log.usuario_nome || '').toLowerCase().includes(termo) ||
+      log.usuario_email.toLowerCase().includes(termo) ||
+      log.descricao.toLowerCase().includes(termo) ||
+      log.modulo.toLowerCase().includes(termo);
+    const matchEvento = filtroEventoLog === 'todos' || log.evento === filtroEventoLog;
+    const matchModulo = filtroModuloLog === 'todos' || log.modulo === filtroModuloLog;
+    return matchBusca && matchEvento && matchModulo;
   });
 
   const totalPendentes = ordens.filter((o) => o.status === 'pendente').length;
@@ -571,6 +732,20 @@ export const AdminDashboard: React.FC = () => {
             >
               <ListChecks className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> Checklists
             </button>
+
+            {podeVerAuditoria && (
+              <button
+                type="button"
+                onClick={() => setAbaAtiva('auditoria')}
+                className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg text-[11px] sm:text-xs font-bold whitespace-nowrap shrink-0 transition ${
+                  abaAtiva === 'auditoria'
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-emerald-300 hover:text-white'
+                }`}
+              >
+                <ShieldCheck className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> Auditoria
+              </button>
+            )}
           </nav>
 
           <button
@@ -1572,6 +1747,131 @@ export const AdminDashboard: React.FC = () => {
                     </button>
                   </div>
                 ))}
+            </div>
+          </div>
+        )}
+
+        {/* ================= ABA 7: AUDITORIA E LOGS (EXCLUSIVO mb4571339@gmail.com) ================= */}
+        {abaAtiva === 'auditoria' && podeVerAuditoria && (
+          <div className="space-y-4">
+            <div className="bg-white p-5 rounded-2xl border border-emerald-200 shadow-sm flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h2 className="text-lg font-extrabold text-slate-900 flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5 text-emerald-600" /> Logs de Acesso e Auditoria
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Visualização restrita exclusivamente ao perfil {session?.user?.email}. Acompanhe
+                  entradas, saídas e alterações realizadas no sistema.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={carregarLogsAuditoria}
+                disabled={carregandoLogs}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-slate-900 hover:bg-slate-800 disabled:opacity-60 text-white text-xs font-bold rounded-xl transition"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${carregandoLogs ? 'animate-spin' : ''}`} />
+                {carregandoLogs ? 'Atualizando...' : 'Atualizar Logs'}
+              </button>
+            </div>
+
+            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center gap-3">
+              <div className="relative flex-1 min-w-[220px]">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                <input
+                  type="text"
+                  placeholder="Filtrar por nome, e-mail ou descrição da ação..."
+                  value={buscaLog}
+                  onChange={(e) => setBuscaLog(e.target.value)}
+                  className="w-full pl-10 pr-4 py-2 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+
+              <select
+                value={filtroEventoLog}
+                onChange={(e) => setFiltroEventoLog(e.target.value)}
+                className="px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+              >
+                <option value="todos">Todos os Eventos</option>
+                <option value="login">Entrada (Login)</option>
+                <option value="logout">Saída (Logout)</option>
+                <option value="create">Criação</option>
+                <option value="update">Alteração</option>
+                <option value="delete">Exclusão</option>
+              </select>
+
+              <select
+                value={filtroModuloLog}
+                onChange={(e) => setFiltroModuloLog(e.target.value)}
+                className="px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white"
+              >
+                <option value="todos">Todos os Módulos</option>
+                <option value="auth">Autenticação</option>
+                <option value="os">Ordens de Serviço</option>
+                <option value="lojas">Clientes / Lojas</option>
+                <option value="setores">Setores</option>
+                <option value="aparelhos">Equipamentos</option>
+                <option value="agenda">Agenda</option>
+                <option value="equipe">Equipe</option>
+                <option value="insumos">Insumos</option>
+                <option value="checklists">Checklists</option>
+              </select>
+            </div>
+
+            <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-extrabold uppercase text-slate-500">
+                      <th className="py-3.5 px-4">Data / Hora</th>
+                      <th className="py-3.5 px-4">Usuário</th>
+                      <th className="py-3.5 px-4">Evento</th>
+                      <th className="py-3.5 px-4">Módulo</th>
+                      <th className="py-3.5 px-4">Ação Realizada</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-sm">
+                    {logsFiltrados.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-10 text-center text-slate-400 text-xs">
+                          Nenhum registro de auditoria encontrado com os filtros atuais.
+                        </td>
+                      </tr>
+                    ) : (
+                      logsFiltrados.map((log) => {
+                        const badge = EVENTO_BADGE[log.evento] || {
+                          label: log.evento,
+                          badgeClass: 'bg-slate-100 text-slate-700 border-slate-200',
+                        };
+                        return (
+                          <tr key={log.id} className="hover:bg-slate-50/80 transition">
+                            <td className="py-3 px-4 text-xs font-medium text-slate-700 whitespace-nowrap">
+                              {formatarDataHora(log.criado_em)}
+                            </td>
+                            <td className="py-3 px-4">
+                              <p className="text-xs font-bold text-slate-900">
+                                {log.usuario_nome || 'Usuário'}
+                              </p>
+                              <p className="text-[11px] text-slate-400">{log.usuario_email}</p>
+                            </td>
+                            <td className="py-3 px-4">
+                              <span
+                                className={`text-[11px] px-2.5 py-0.5 rounded-full font-bold border ${badge.badgeClass}`}
+                              >
+                                {badge.label}
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 text-xs font-semibold uppercase text-slate-500">
+                              {log.modulo}
+                            </td>
+                            <td className="py-3 px-4 text-xs text-slate-800">{log.descricao}</td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
         )}

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { Perfil } from '../../types/database';
+import { registrarLog } from '../../lib/auditoria';
 
 interface EquipeAdminProps {
   tecnicos: Perfil[];
@@ -89,6 +90,19 @@ export const EquipeAdmin: React.FC<EquipeAdminProps> = ({
         });
       }
 
+      await registrarLog({
+        evento: 'create',
+        modulo: 'equipe',
+        descricao: `Cadastrou o funcionário "${nome.trim()}" (${email.trim()}) como ${
+          role === 'admin' ? 'Administrador' : 'Técnico'
+        }.`,
+        detalhes: {
+          funcionario_id: data.user?.id || null,
+          funcionario_email: email.trim(),
+          role,
+        },
+      });
+
       setMensagemSucesso(
         `Funcionário "${nome.trim()}" (${role === 'admin' ? 'Administrador' : 'Técnico'}) cadastrado com sucesso!`
       );
@@ -111,10 +125,11 @@ export const EquipeAdmin: React.FC<EquipeAdminProps> = ({
       return;
     }
 
+    const novoStatusAtivo = !func.ativo;
     setAlterandoId(func.id);
     const { error } = await supabase
       .from('perfis')
-      .update({ ativo: !func.ativo })
+      .update({ ativo: novoStatusAtivo })
       .eq('id', func.id);
     setAlterandoId(null);
 
@@ -122,6 +137,16 @@ export const EquipeAdmin: React.FC<EquipeAdminProps> = ({
       alert('Erro ao atualizar status do funcionário.');
       return;
     }
+
+    await registrarLog({
+      evento: 'update',
+      modulo: 'equipe',
+      descricao: `${novoStatusAtivo ? 'Ativou' : 'Bloqueou'} o acesso de "${func.nome}" (${func.email}).`,
+      detalhes: {
+        funcionario_id: func.id,
+        ativo: novoStatusAtivo,
+      },
+    });
 
     onAtualizar();
   };
@@ -143,6 +168,19 @@ export const EquipeAdmin: React.FC<EquipeAdminProps> = ({
       alert('Erro ao alterar perfil de acesso.');
       return;
     }
+
+    await registrarLog({
+      evento: 'update',
+      modulo: 'equipe',
+      descricao: `Alterou o cargo de "${func.nome}" (${func.email}) para ${
+        novoRole === 'admin' ? 'Administrador' : 'Técnico'
+      }.`,
+      detalhes: {
+        funcionario_id: func.id,
+        role_anterior: func.role,
+        role_novo: novoRole,
+      },
+    });
 
     onAtualizar();
   };

@@ -37,6 +37,7 @@ import {
   StatusOS,
 } from '../types/database';
 import { SERVICO_LABELS, dataUrlToBlob, formatarDataHora } from '../lib/utils';
+import { registrarLog } from '../lib/auditoria';
 import { SignaturePad } from '../components/shared/SignaturePad';
 import { ModalEditarOS, OrdemServicoEditavel } from '../components/shared/ModalEditarOS';
 import {
@@ -409,6 +410,12 @@ export const TecnicoDashboard: React.FC = () => {
 
     if (!error && data) {
       setLojas((prev) => [...prev, data].sort((a, b) => a.nome.localeCompare(b.nome)));
+      registrarLog({
+        evento: 'create',
+        modulo: 'lojas',
+        descricao: `Cadastrou em campo o cliente/loja "${data.nome}".`,
+        detalhes: { loja_id: data.id, endereco: data.endereco },
+      });
       selecionarLoja(data);
       setNovaLojaNome('');
       setNovaLojaCnpj('');
@@ -437,6 +444,12 @@ export const TecnicoDashboard: React.FC = () => {
     }
 
     setLojas((prev) => prev.filter((item) => item.id !== loja.id));
+    registrarLog({
+      evento: 'delete',
+      modulo: 'lojas',
+      descricao: `Removeu o cliente/loja "${loja.nome}".`,
+      detalhes: { loja_id: loja.id },
+    });
   };
 
   const criarSetorRapido = async () => {
@@ -454,6 +467,12 @@ export const TecnicoDashboard: React.FC = () => {
       const novo = data as LojaSetor;
       setSetoresLoja((prev) => [...prev, novo]);
       setSetorSelecionadoId(novo.id);
+      registrarLog({
+        evento: 'create',
+        modulo: 'setores',
+        descricao: `Criou em campo o setor "${novo.nome}" na loja "${lojaSelecionada.nome}".`,
+        detalhes: { setor_id: novo.id, loja_id: lojaSelecionada.id },
+      });
       setNovoSetorNome('');
       setMostraNovoSetor(false);
     }
@@ -478,6 +497,12 @@ export const TecnicoDashboard: React.FC = () => {
       const novo = data as LojaAparelho;
       setAparelhosLoja((prev) => [...prev, novo]);
       setAparelhoSelecionadoId(novo.id);
+      registrarLog({
+        evento: 'create',
+        modulo: 'aparelhos',
+        descricao: `Cadastrou em campo ${novo.quantidade}x "${novo.nome}" na loja "${lojaSelecionada.nome}".`,
+        detalhes: { aparelho_id: novo.id, loja_id: lojaSelecionada.id },
+      });
       setNovoAparelhoNome('');
       setNovoAparelhoModelo('');
       setNovoAparelhoQtd(1);
@@ -497,6 +522,14 @@ export const TecnicoDashboard: React.FC = () => {
       setAparelhosLoja((prev) =>
         prev.map((item) => (item.id === ap.id ? { ...item, quantidade: novaQtd } : item))
       );
+      registrarLog({
+        evento: 'update',
+        modulo: 'aparelhos',
+        descricao: `Alterou em campo a quantidade de "${ap.nome}" para ${novaQtd}x${
+          lojaSelecionada ? ` na loja "${lojaSelecionada.nome}"` : ''
+        }.`,
+        detalhes: { aparelho_id: ap.id, quantidade_nova: novaQtd },
+      });
     }
   };
 
@@ -623,12 +656,32 @@ export const TecnicoDashboard: React.FC = () => {
           .from('agendamentos')
           .update({ status: 'concluido' })
           .eq('id', agendamentoEmExecucaoId);
+        registrarLog({
+          evento: 'update',
+          modulo: 'agenda',
+          descricao: `Concluiu o agendamento na loja "${lojaSelecionada.nome}".`,
+          detalhes: { agendamento_id: agendamentoEmExecucaoId, loja_id: lojaSelecionada.id },
+        });
         setAgendamentoEmExecucaoId(null);
       }
 
       const codigoGerado =
         (osCriada as { codigo_os?: string }).codigo_os ||
         `OS-${String(osCriada.numero_os).padStart(4, '0')}`;
+
+      registrarLog({
+        evento: 'create',
+        modulo: 'os',
+        descricao: `Criou a ${codigoGerado} (${SERVICO_LABELS[tipoServico].label} • ${
+          statusOS === 'concluido' ? 'Concluído' : 'Pendente'
+        }) na loja "${lojaSelecionada.nome}".`,
+        detalhes: {
+          os_id: osCriada.id,
+          codigo_os: codigoGerado,
+          loja_id: lojaSelecionada.id,
+          status: statusOS,
+        },
+      });
 
       localStorage.removeItem('os_campo_rascunho');
       setLojaSelecionada(null);
