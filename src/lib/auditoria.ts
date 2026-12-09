@@ -40,7 +40,12 @@ export async function registrarLog({
 }: RegistrarLogParams): Promise<void> {
   try {
     const { data: sessionData } = await supabase.auth.getSession();
-    const user = sessionData?.session?.user;
+    let user = sessionData?.session?.user ?? null;
+
+    if (!user && !usuarioOverride?.email) {
+      const { data: userData } = await supabase.auth.getUser();
+      user = userData?.user ?? null;
+    }
 
     const email = (usuarioOverride?.email || user?.email || '').trim();
     const userId = usuarioOverride?.id || user?.id || null;
@@ -49,7 +54,10 @@ export async function registrarLog({
       (user?.user_metadata?.nome as string | undefined) ||
       (email ? email.split('@')[0] : 'Usuário');
 
-    if (!email) return;
+    if (!email) {
+      console.warn('registrarLog ignorado: nenhum e-mail de usuário encontrado na sessão.');
+      return;
+    }
 
     const { error } = await supabase.from('auditoria_logs').insert({
       usuario_id: userId,
@@ -62,7 +70,7 @@ export async function registrarLog({
     });
 
     if (error) {
-      console.error('Falha ao gravar log de auditoria:', error.message);
+      console.error('Falha ao gravar log de auditoria:', error.message, error);
     }
   } catch (err) {
     console.error('Erro inesperado no registrarLog:', err);
