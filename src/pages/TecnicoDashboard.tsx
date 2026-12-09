@@ -295,7 +295,6 @@ export const TecnicoDashboard: React.FC = () => {
     }
     if (agendaData) {
       const lista = agendaData as AgendamentoSemana[];
-      // Mostra agendamentos atribuídos ao técnico logado ou sem técnico fixo
       const filtrados = perfil?.id
         ? lista.filter((a) => !a.tecnico_id || a.tecnico_id === perfil.id)
         : lista;
@@ -619,7 +618,6 @@ export const TecnicoDashboard: React.FC = () => {
       await uploadFotos(fotosAntes, 'antes');
       await uploadFotos(fotosDepois, 'depois');
 
-      // Se o atendimento veio de um item da Agenda, marca automaticamente como concluído
       if (agendamentoEmExecucaoId) {
         await supabase
           .from('agendamentos')
@@ -663,7 +661,9 @@ export const TecnicoDashboard: React.FC = () => {
   );
 
   const ordensFiltradas = ordensAnteriores.filter((osItem) => {
-    const codigo = (osItem.codigo_os || `OS-${String(osItem.numero_os).padStart(4, '0')}`).toLowerCase();
+    const codigo = (
+      osItem.codigo_os || `OS-${String(osItem.numero_os).padStart(4, '0')}`
+    ).toLowerCase();
     const termo = buscaOS.toLowerCase();
     return (
       codigo.includes(termo) ||
@@ -691,43 +691,50 @@ export const TecnicoDashboard: React.FC = () => {
   return (
     <div className="min-h-screen bg-slate-100 pb-12">
       <header className="bg-slate-900 text-white sticky top-0 z-30 shadow-md">
-        <div className="max-w-2xl mx-auto px-4 py-3.5 flex items-center justify-between">
-          <div>
-            <p className="text-xs text-slate-400">Técnico em Campo</p>
-            <h1 className="font-bold text-base leading-tight">{perfil?.nome}</h1>
+        <div className="max-w-2xl mx-auto px-3 sm:px-4 py-2.5 sm:py-3.5 flex items-center justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            <p className="text-[10px] sm:text-xs text-slate-400 leading-none">Técnico em Campo</p>
+            <h1 className="font-bold text-sm sm:text-base leading-tight truncate mt-0.5">
+              {perfil?.nome}
+            </h1>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <span
               title={
                 gpsAtivo === 'ativo'
                   ? 'Localização GPS compartilhada em tempo real'
                   : 'Ative o GPS do celular para rastreamento de rota'
               }
-              className={`inline-flex items-center gap-1 text-[11px] px-2.5 py-1 rounded-full font-semibold ${
+              className={`inline-flex items-center gap-1 text-[10px] sm:text-[11px] px-2 py-0.5 sm:py-1 rounded-full font-semibold ${
                 gpsAtivo === 'ativo'
                   ? 'bg-blue-500/20 text-blue-300'
                   : 'bg-slate-700 text-slate-400'
               }`}
             >
-              <MapPin className="w-3 h-3" />
-              {gpsAtivo === 'ativo' ? 'GPS Ativo' : 'GPS Off'}
+              <MapPin className="w-3 h-3 shrink-0" />
+              <span>{gpsAtivo === 'ativo' ? 'GPS' : 'Off'}</span>
             </span>
 
             <span
-              className={`inline-flex items-center gap-1 text-[11px] px-2.5 py-1 rounded-full font-semibold ${
+              className={`inline-flex items-center gap-1 text-[10px] sm:text-[11px] px-2 py-0.5 sm:py-1 rounded-full font-semibold ${
                 online ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
               }`}
             >
-              {online ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
-              {online ? 'Online' : 'Offline'}
+              {online ? (
+                <Wifi className="w-3 h-3 shrink-0" />
+              ) : (
+                <WifiOff className="w-3 h-3 shrink-0" />
+              )}
+              <span className="hidden sm:inline">{online ? 'Online' : 'Offline'}</span>
             </span>
 
             <button
+              type="button"
               onClick={signOut}
-              className="p-2 text-slate-300 hover:text-white hover:bg-slate-800 rounded-xl transition"
+              className="p-1.5 sm:p-2 text-slate-300 hover:text-white hover:bg-slate-800 rounded-xl transition"
               title="Sair"
             >
-              <LogOut className="w-5 h-5" />
+              <LogOut className="w-4 h-4 sm:w-5 sm:h-5" />
             </button>
           </div>
         </div>
@@ -1012,8 +1019,8 @@ export const TecnicoDashboard: React.FC = () => {
                       >
                         <div className="min-w-0 flex-1">
                           <p className="font-extrabold text-blue-700">
-                            {osItem.codigo_os || `OS-${String(osItem.numero_os).padStart(4, '0')}`} •{' '}
-                            <span className="text-slate-900">{osItem.lojas?.nome}</span>
+                            {osItem.codigo_os || `OS-${String(osItem.numero_os).padStart(4, '0')}`}{' '}
+                            • <span className="text-slate-900">{osItem.lojas?.nome}</span>
                           </p>
                           <p className="text-slate-500 truncate mt-0.5">{osItem.relatorio_texto}</p>
                           <p className="text-[11px] text-slate-400 mt-0.5">
