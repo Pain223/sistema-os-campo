@@ -100,8 +100,10 @@ export const TecnicoDashboard: React.FC = () => {
   const [catalogoInsumos, setCatalogoInsumos] = useState<InsumoCatalogo[]>(INSUMOS_FALLBACK);
   const [categoriaInsumoFiltro, setCategoriaInsumoFiltro] = useState<string>('Todas');
 
-  // OS anteriores para edição e visualização
+  // OS anteriores para visualização e edição
   const [ordensAnteriores, setOrdensAnteriores] = useState<OrdemServicoEditavel[]>([]);
+  const [buscaOS, setBuscaOS] = useState('');
+  const [erroCarregarOS, setErroCarregarOS] = useState<string | null>(null);
   const [osParaEditar, setOsParaEditar] = useState<OrdemServicoEditavel | null>(null);
   const [osParaVisualizar, setOsParaVisualizar] = useState<OrdemServicoComprovante | null>(null);
 
@@ -213,7 +215,7 @@ export const TecnicoDashboard: React.FC = () => {
       { data: lojasData },
       { data: templatesData },
       { data: insumosData },
-      { data: osAntigasData },
+      { data: osAntigasData, error: osAntigasErr },
     ] = await Promise.all([
       supabase.from('lojas').select('*').order('nome'),
       supabase.from('checklist_templates').select('*').eq('ativo', true).order('ordem'),
@@ -225,16 +227,23 @@ export const TecnicoDashboard: React.FC = () => {
         .order('nome'),
       supabase
         .from('ordens_servico')
-        .select('*, lojas(*), perfis(*), os_fotos(*), loja_setores(nome), loja_aparelhos(nome, marca_modelo, quantidade)')
+        .select('*, lojas(*), perfis(*), os_fotos(*)')
         .order('criado_em', { ascending: false })
-        .limit(30),
+        .limit(50),
     ]);
+
     if (lojasData) setLojas(lojasData);
     if (templatesData) setTemplates(templatesData);
     if (insumosData && insumosData.length > 0) {
       setCatalogoInsumos(insumosData as InsumoCatalogo[]);
     }
-    if (osAntigasData) setOrdensAnteriores(osAntigasData as OrdemServicoEditavel[]);
+    if (osAntigasErr) {
+      console.error('Erro ao carregar OS:', osAntigasErr);
+      setErroCarregarOS(osAntigasErr.message);
+    } else {
+      setErroCarregarOS(null);
+      setOrdensAnteriores((osAntigasData as OrdemServicoEditavel[]) || []);
+    }
   };
 
   useEffect(() => {
@@ -247,10 +256,10 @@ export const TecnicoDashboard: React.FC = () => {
       supabase.from('loja_aparelhos').select('*').eq('loja_id', lojaId).order('nome'),
       supabase
         .from('ordens_servico')
-        .select('*, lojas(*), perfis(*), os_fotos(*), loja_setores(nome), loja_aparelhos(nome, marca_modelo, quantidade)')
+        .select('*, lojas(*), perfis(*), os_fotos(*)')
         .eq('loja_id', lojaId)
         .order('criado_em', { ascending: false })
-        .limit(20),
+        .limit(30),
     ]);
 
     setSetoresLoja((setData as LojaSetor[]) || []);
@@ -574,6 +583,16 @@ export const TecnicoDashboard: React.FC = () => {
       l.endereco.toLowerCase().includes(buscaLoja.toLowerCase())
   );
 
+  const ordensFiltradas = ordensAnteriores.filter((osItem) => {
+    const codigo = (osItem.codigo_os || `OS-${String(osItem.numero_os).padStart(4, '0')}`).toLowerCase();
+    const termo = buscaOS.toLowerCase();
+    return (
+      codigo.includes(termo) ||
+      (osItem.lojas?.nome || '').toLowerCase().includes(termo) ||
+      (osItem.relatorio_texto || '').toLowerCase().includes(termo)
+    );
+  });
+
   const categoriasInsumos = ['Todas', ...Array.from(new Set(catalogoInsumos.map((i) => i.categoria)))];
   const insumosFiltrados =
     categoriaInsumoFiltro === 'Todas'
@@ -788,51 +807,75 @@ export const TecnicoDashboard: React.FC = () => {
               )}
             </section>
 
-            {/* Bloco para visualizar e editar Ordens de Serviço antigas na tela inicial */}
-            {ordensAnteriores.length > 0 && (
-              <section className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3">
+            {/* Bloco sempre visível para visualizar (somente leitura) e editar OS antigas */}
+            <section className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3">
+              <div className="flex items-center justify-between gap-2">
                 <h2 className="font-extrabold text-slate-900 text-sm flex items-center gap-2">
-                  <FileText className="w-4 h-4 text-amber-600" /> Ordens de Serviço Enviadas
-                  (Visualizar / Editar)
+                  <FileText className="w-4 h-4 text-blue-600" /> Ordens de Serviço Enviadas (
+                  {ordensAnteriores.length})
                 </h2>
-                <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto">
-                  {ordensAnteriores.map((osItem) => (
-                    <div
-                      key={osItem.id}
-                      className="py-3 flex items-center justify-between gap-3 text-xs"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <p className="font-extrabold text-blue-700">
-                          {osItem.codigo_os || `OS-${String(osItem.numero_os).padStart(4, '0')}`} •{' '}
-                          <span className="text-slate-900">{osItem.lojas?.nome}</span>
-                        </p>
-                        <p className="text-slate-500 truncate mt-0.5">{osItem.relatorio_texto}</p>
-                        <p className="text-[11px] text-slate-400 mt-0.5">
-                          {formatarDataHora(osItem.criado_em)} •{' '}
-                          {SERVICO_LABELS[osItem.tipo_servico].label}
-                        </p>
+              </div>
+
+              {erroCarregarOS ? (
+                <p className="text-xs text-red-600 bg-red-50 p-3 rounded-xl">
+                  Não foi possível carregar as OS: {erroCarregarOS}
+                </p>
+              ) : ordensAnteriores.length === 0 ? (
+                <p className="text-xs text-slate-400 text-center py-6">
+                  Nenhuma Ordem de Serviço enviada encontrada.
+                </p>
+              ) : (
+                <>
+                  <div className="relative">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+                    <input
+                      type="text"
+                      placeholder="Buscar OS por código, cliente ou descrição..."
+                      value={buscaOS}
+                      onChange={(e) => setBuscaOS(e.target.value)}
+                      className="w-full pl-10 pr-4 py-2 rounded-xl border border-slate-300 text-xs"
+                    />
+                  </div>
+
+                  <div className="divide-y divide-slate-100 max-h-96 overflow-y-auto">
+                    {ordensFiltradas.map((osItem) => (
+                      <div
+                        key={osItem.id}
+                        className="py-3 flex items-center justify-between gap-3 text-xs"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="font-extrabold text-blue-700">
+                            {osItem.codigo_os || `OS-${String(osItem.numero_os).padStart(4, '0')}`} •{' '}
+                            <span className="text-slate-900">{osItem.lojas?.nome}</span>
+                          </p>
+                          <p className="text-slate-500 truncate mt-0.5">{osItem.relatorio_texto}</p>
+                          <p className="text-[11px] text-slate-400 mt-0.5">
+                            {formatarDataHora(osItem.criado_em)} •{' '}
+                            {SERVICO_LABELS[osItem.tipo_servico].label}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => setOsParaVisualizar(osItem as OrdemServicoComprovante)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold"
+                          >
+                            <Eye className="w-3.5 h-3.5" /> Ver OS
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setOsParaEditar(osItem)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold"
+                          >
+                            <Pencil className="w-3.5 h-3.5" /> Editar
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() => setOsParaVisualizar(osItem as OrdemServicoComprovante)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 font-bold"
-                        >
-                          <Eye className="w-3.5 h-3.5" /> Ver OS
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setOsParaEditar(osItem)}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold"
-                        >
-                          <Pencil className="w-3.5 h-3.5" /> Editar
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            )}
+                    ))}
+                  </div>
+                </>
+              )}
+            </section>
           </>
         ) : (
           <form onSubmit={enviarRelatorio} className="space-y-5">
@@ -927,13 +970,12 @@ export const TecnicoDashboard: React.FC = () => {
               )}
             </div>
 
-            {/* Bloco Setor e Equipamentos da Unidade (Quantidade + Modelo) */}
+            {/* Bloco Setor e Equipamentos da Unidade */}
             <section className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3.5">
               <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
                 1. Setor e Equipamentos da Unidade
               </h3>
 
-              {/* Seleção ou criação rápida de Setor */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-bold text-slate-700 flex items-center gap-1">
@@ -981,7 +1023,6 @@ export const TecnicoDashboard: React.FC = () => {
                 )}
               </div>
 
-              {/* Seleção ou criação rápida de Equipamento (com Quantidade e Modelo) */}
               <div className="space-y-2 pt-1">
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-bold text-slate-700 flex items-center gap-1">
