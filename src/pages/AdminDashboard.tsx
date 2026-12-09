@@ -60,6 +60,7 @@ interface LojaAparelho {
   setor_id?: string | null;
   nome: string;
   marca_modelo?: string | null;
+  quantidade: number;
   numero_serie?: string | null;
   patrimonio?: string | null;
   observacoes?: string | null;
@@ -122,9 +123,10 @@ export const AdminDashboard: React.FC = () => {
   const [novoSetorNome, setNovoSetorNome] = useState('');
   const [novoSetorDesc, setNovoSetorDesc] = useState('');
 
-  // Formulário Novo Aparelho
+  // Formulário Novo Aparelho / Equipamento
   const [novoAparelhoNome, setNovoAparelhoNome] = useState('');
   const [novoAparelhoModelo, setNovoAparelhoModelo] = useState('');
+  const [novoAparelhoQtd, setNovoAparelhoQtd] = useState<number>(1);
   const [novoAparelhoSerie, setNovoAparelhoSerie] = useState('');
   const [novoAparelhoPatrimonio, setNovoAparelhoPatrimonio] = useState('');
   const [novoAparelhoSetorId, setNovoAparelhoSetorId] = useState('');
@@ -178,7 +180,6 @@ export const AdminDashboard: React.FC = () => {
   useEffect(() => {
     carregarTudo();
 
-    // Escuta em tempo real as atualizações de localização dos técnicos
     const canalLoc = supabase
       .channel('realtime-localizacao-tecnicos')
       .on(
@@ -237,7 +238,7 @@ export const AdminDashboard: React.FC = () => {
 
   const removerLoja = async (loja: LojaExpandida) => {
     const confirmou = window.confirm(
-      `Deseja realmente excluir o cliente "${loja.nome}"? Todas as OS, setores e aparelhos vinculados a esta unidade serão apagados.`
+      `Deseja realmente excluir o cliente "${loja.nome}"? Todas as OS, setores e equipamentos vinculados a esta unidade serão apagados.`
     );
     if (!confirmou) return;
 
@@ -276,7 +277,7 @@ export const AdminDashboard: React.FC = () => {
     setSetores((prev) => prev.filter((s) => s.id !== id));
   };
 
-  // --- AÇÕES DE APARELHOS ---
+  // --- AÇÕES DE APARELHOS / EQUIPAMENTOS ---
   const cadastrarAparelho = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!lojaProntuario || !novoAparelhoNome.trim()) return;
@@ -288,6 +289,7 @@ export const AdminDashboard: React.FC = () => {
         setor_id: novoAparelhoSetorId || null,
         nome: novoAparelhoNome.trim(),
         marca_modelo: novoAparelhoModelo.trim() || null,
+        quantidade: Math.max(1, Number(novoAparelhoQtd) || 1),
         numero_serie: novoAparelhoSerie.trim() || null,
         patrimonio: novoAparelhoPatrimonio.trim() || null,
       })
@@ -298,9 +300,24 @@ export const AdminDashboard: React.FC = () => {
       setAparelhos((prev) => [...prev, data as LojaAparelho]);
       setNovoAparelhoNome('');
       setNovoAparelhoModelo('');
+      setNovoAparelhoQtd(1);
       setNovoAparelhoSerie('');
       setNovoAparelhoPatrimonio('');
       setNovoAparelhoSetorId('');
+    }
+  };
+
+  const alterarQuantidadeAparelho = async (ap: LojaAparelho, delta: number) => {
+    const novaQtd = Math.max(1, (ap.quantidade || 1) + delta);
+    const { error } = await supabase
+      .from('loja_aparelhos')
+      .update({ quantidade: novaQtd })
+      .eq('id', ap.id);
+
+    if (!error) {
+      setAparelhos((prev) =>
+        prev.map((item) => (item.id === ap.id ? { ...item, quantidade: novaQtd } : item))
+      );
     }
   };
 
@@ -367,7 +384,7 @@ export const AdminDashboard: React.FC = () => {
       'Data',
       'Loja',
       'Setor',
-      'Aparelho',
+      'Equipamento',
       'Tecnico',
       'Servico',
       'Status',
@@ -415,7 +432,6 @@ export const AdminDashboard: React.FC = () => {
   const totalPendentes = ordens.filter((o) => o.status === 'pendente').length;
   const totalConcluidas = ordens.filter((o) => o.status === 'concluido').length;
 
-  // Dados para gráficos
   const rankingLojas = lojas
     .map((loja) => ({
       loja,
@@ -466,7 +482,7 @@ export const AdminDashboard: React.FC = () => {
                   : 'text-slate-300 hover:text-white'
               }`}
             >
-              <Store className="w-4 h-4" /> Clientes / Aparelhos
+              <Store className="w-4 h-4" /> Clientes / Equipamentos
             </button>
             <button
               onClick={() => setAbaAtiva('mapa')}
@@ -606,7 +622,7 @@ export const AdminDashboard: React.FC = () => {
                     <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-extrabold uppercase text-slate-500">
                       <th className="py-3.5 px-4">Código OS</th>
                       <th className="py-3.5 px-4">Data / Duração</th>
-                      <th className="py-3.5 px-4">Cliente / Setor / Aparelho</th>
+                      <th className="py-3.5 px-4">Cliente / Setor / Equipamento</th>
                       <th className="py-3.5 px-4">Técnico</th>
                       <th className="py-3.5 px-4">Serviço</th>
                       <th className="py-3.5 px-4">Status</th>
@@ -643,7 +659,13 @@ export const AdminDashboard: React.FC = () => {
                                 <p className="text-[11px] text-slate-500">
                                   {setorObj ? `Setor: ${setorObj.nome}` : ''}
                                   {setorObj && aparelhoObj ? ' • ' : ''}
-                                  {aparelhoObj ? `Aparelho: ${aparelhoObj.nome}` : ''}
+                                  {aparelhoObj
+                                    ? `Equip.: ${aparelhoObj.nome}${
+                                        aparelhoObj.marca_modelo
+                                          ? ` (${aparelhoObj.marca_modelo})`
+                                          : ''
+                                      }`
+                                    : ''}
                                 </p>
                               )}
                             </td>
@@ -689,10 +711,9 @@ export const AdminDashboard: React.FC = () => {
           </>
         )}
 
-        {/* ================= ABA 2: CLIENTES, SETORES, APARELHOS E HISTÓRICO ================= */}
+        {/* ================= ABA 2: CLIENTES, SETORES, EQUIPAMENTOS E HISTÓRICO ================= */}
         {abaAtiva === 'lojas' && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            {/* Lista de Clientes / Lojas + Botão Novo Cliente */}
             <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
               <div className="flex items-center justify-between">
                 <h2 className="font-extrabold text-slate-900">
@@ -781,6 +802,9 @@ export const AdminDashboard: React.FC = () => {
               <div className="divide-y max-h-[65vh] overflow-y-auto">
                 {lojas.map((loja) => {
                   const totalVisitas = ordens.filter((o) => o.loja_id === loja.id).length;
+                  const totalEquip = aparelhos
+                    .filter((a) => a.loja_id === loja.id)
+                    .reduce((acc, a) => acc + (a.quantidade || 1), 0);
                   return (
                     <div
                       key={loja.id}
@@ -797,6 +821,11 @@ export const AdminDashboard: React.FC = () => {
                       >
                         <p className="font-bold text-sm text-slate-900">{loja.nome}</p>
                         <p className="text-xs text-slate-500 line-clamp-1">{loja.endereco}</p>
+                        {totalEquip > 0 && (
+                          <p className="text-[11px] text-emerald-700 font-semibold mt-0.5">
+                            {totalEquip} equipamento(s) cadastrado(s)
+                          </p>
+                        )}
                       </button>
                       <div className="flex items-center gap-1.5 shrink-0">
                         <span className="text-xs font-bold bg-slate-100 text-slate-700 px-2 py-1 rounded-lg">
@@ -816,16 +845,15 @@ export const AdminDashboard: React.FC = () => {
               </div>
             </div>
 
-            {/* Prontuário Completo: Dados, Setores, Aparelhos e Histórico */}
+            {/* Prontuário Completo: Dados, Setores, Equipamentos (Qtd + Modelo) e Histórico */}
             <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-6">
               {!lojaProntuario ? (
                 <div className="h-64 flex items-center justify-center text-sm text-slate-400 text-center">
                   Selecione um cliente ao lado ou clique em "+ Novo Cliente" para gerenciar setores,
-                  aparelhos e histórico de atendimentos.
+                  quantidade e modelo dos equipamentos e histórico de atendimentos.
                 </div>
               ) : (
                 <div className="space-y-6">
-                  {/* Cabeçalho do Cliente */}
                   <div className="border-b pb-4 flex flex-wrap items-start justify-between gap-4">
                     <div>
                       <h3 className="text-xl font-extrabold text-slate-900">
@@ -857,7 +885,7 @@ export const AdminDashboard: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Setores e Aparelhos em 2 colunas */}
+                  {/* Setores e Equipamentos em 2 colunas */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     {/* Bloco Setores */}
                     <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 space-y-3">
@@ -892,7 +920,7 @@ export const AdminDashboard: React.FC = () => {
                         </div>
                       </form>
 
-                      <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                      <div className="space-y-1.5 max-h-48 overflow-y-auto">
                         {setoresLojaAtual.length === 0 ? (
                           <p className="text-[11px] text-slate-400">Nenhum setor cadastrado.</p>
                         ) : (
@@ -919,42 +947,52 @@ export const AdminDashboard: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Bloco Aparelhos / Equipamentos */}
+                    {/* Bloco Equipamentos (Quantidade + Modelo) */}
                     <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 space-y-3">
                       <h4 className="text-xs font-extrabold uppercase text-slate-700 flex items-center gap-1.5">
-                        <Cpu className="w-4 h-4 text-emerald-600" /> Aparelhos Instalados (
-                        {aparelhosLojaAtual.length})
+                        <Cpu className="w-4 h-4 text-emerald-600" /> Equipamentos da Unidade (
+                        {aparelhosLojaAtual.reduce((acc, a) => acc + (a.quantidade || 1), 0)} un.)
                       </h4>
 
                       <form onSubmit={cadastrarAparelho} className="space-y-2">
-                        <div className="grid grid-cols-2 gap-2">
+                        <div className="grid grid-cols-12 gap-2">
                           <input
                             type="text"
                             required
-                            placeholder="Aparelho (ex.: PDV 01, Ar-Cond.) *"
+                            placeholder="Equipamento (ex.: PDV, Ar-Cond.) *"
                             value={novoAparelhoNome}
                             onChange={(e) => setNovoAparelhoNome(e.target.value)}
-                            className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                            className="col-span-5 px-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
                           />
                           <input
                             type="text"
-                            placeholder="Marca / Modelo"
+                            placeholder="Marca / Modelo *"
                             value={novoAparelhoModelo}
                             onChange={(e) => setNovoAparelhoModelo(e.target.value)}
-                            className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                            className="col-span-5 px-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                          />
+                          <input
+                            type="number"
+                            min={1}
+                            required
+                            title="Quantidade"
+                            placeholder="Qtd"
+                            value={novoAparelhoQtd}
+                            onChange={(e) => setNovoAparelhoQtd(Number(e.target.value))}
+                            className="col-span-2 px-2 py-1.5 rounded-lg border border-slate-300 text-xs bg-white text-center font-bold"
                           />
                         </div>
                         <div className="grid grid-cols-2 gap-2">
                           <input
                             type="text"
-                            placeholder="Nº de Série"
+                            placeholder="Nº de Série (opcional)"
                             value={novoAparelhoSerie}
                             onChange={(e) => setNovoAparelhoSerie(e.target.value)}
                             className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
                           />
                           <input
                             type="text"
-                            placeholder="Patrimônio"
+                            placeholder="Patrimônio (opcional)"
                             value={novoAparelhoPatrimonio}
                             onChange={(e) => setNovoAparelhoPatrimonio(e.target.value)}
                             className="w-full px-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
@@ -977,28 +1015,33 @@ export const AdminDashboard: React.FC = () => {
                             type="submit"
                             className="px-3 py-1.5 bg-emerald-600 text-white text-xs font-bold rounded-lg shrink-0"
                           >
-                            + Aparelho
+                            + Equipamento
                           </button>
                         </div>
                       </form>
 
-                      <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                      <div className="space-y-1.5 max-h-48 overflow-y-auto">
                         {aparelhosLojaAtual.length === 0 ? (
-                          <p className="text-[11px] text-slate-400">Nenhum aparelho cadastrado.</p>
+                          <p className="text-[11px] text-slate-400">
+                            Nenhum equipamento cadastrado nesta unidade.
+                          </p>
                         ) : (
                           aparelhosLojaAtual.map((ap) => {
                             const setorAp = setoresLojaAtual.find((s) => s.id === ap.setor_id);
                             return (
                               <div
                                 key={ap.id}
-                                className="flex items-center justify-between bg-white px-3 py-2 rounded-lg border border-slate-200 text-xs"
+                                className="flex items-center justify-between gap-2 bg-white px-3 py-2 rounded-lg border border-slate-200 text-xs"
                               >
-                                <div>
+                                <div className="min-w-0 flex-1">
                                   <p className="font-bold text-slate-800">
+                                    <span className="inline-block bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded mr-1.5 font-extrabold">
+                                      {ap.quantidade || 1}x
+                                    </span>
                                     {ap.nome}{' '}
                                     {ap.marca_modelo && (
-                                      <span className="font-normal text-slate-500">
-                                        ({ap.marca_modelo})
+                                      <span className="font-medium text-slate-600">
+                                        — {ap.marca_modelo}
                                       </span>
                                     )}
                                   </p>
@@ -1008,12 +1051,29 @@ export const AdminDashboard: React.FC = () => {
                                     {ap.patrimonio ? `• Pat.: ${ap.patrimonio}` : ''}
                                   </p>
                                 </div>
-                                <button
-                                  onClick={() => removerAparelho(ap.id)}
-                                  className="text-slate-400 hover:text-red-600 p-1"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => alterarQuantidadeAparelho(ap, -1)}
+                                    className="w-6 h-6 rounded border border-slate-200 font-bold text-slate-600 hover:bg-slate-100"
+                                  >
+                                    -
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => alterarQuantidadeAparelho(ap, 1)}
+                                    className="w-6 h-6 rounded border border-slate-200 font-bold text-slate-600 hover:bg-slate-100"
+                                  >
+                                    +
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => removerAparelho(ap.id)}
+                                    className="text-slate-400 hover:text-red-600 p-1 ml-1"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
                               </div>
                             );
                           })
@@ -1022,7 +1082,7 @@ export const AdminDashboard: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Histórico de Atendimentos do Cliente / Aparelho */}
+                  {/* Histórico de Atendimentos do Cliente / Equipamento */}
                   <div className="space-y-3 pt-2 border-t">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h4 className="text-sm font-extrabold text-slate-900">
@@ -1035,10 +1095,10 @@ export const AdminDashboard: React.FC = () => {
                           onChange={(e) => setFiltroAparelhoHistorico(e.target.value)}
                           className="px-3 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
                         >
-                          <option value="todos">Todos os Aparelhos</option>
+                          <option value="todos">Todos os Equipamentos</option>
                           {aparelhosLojaAtual.map((ap) => (
                             <option key={ap.id} value={ap.id}>
-                              Histórico: {ap.nome}
+                              Histórico: {ap.nome} ({ap.quantidade || 1}x)
                             </option>
                           ))}
                         </select>
@@ -1214,7 +1274,6 @@ export const AdminDashboard: React.FC = () => {
         {/* ================= ABA 4: GRÁFICOS E INDICADORES ================= */}
         {abaAtiva === 'graficos' && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* Ranking de Lojas com Mais Chamados */}
             <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
               <div>
                 <h3 className="font-extrabold text-slate-900">
@@ -1249,7 +1308,6 @@ export const AdminDashboard: React.FC = () => {
               </div>
             </div>
 
-            {/* Distribuição por Tipo de Serviço e Técnico */}
             <div className="space-y-6">
               <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
                 <h3 className="font-extrabold text-slate-900">OS por Tipo de Serviço</h3>
