@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   X,
   FileDown,
@@ -37,14 +37,65 @@ interface ModalComprovanteOSProps {
   onClose: () => void;
 }
 
+// Converte qualquer URL externa (Supabase Storage) para DataURL Base64 local, evitando bloqueio CORS no PDF
+async function urlParaBase64(url: string): Promise<string> {
+  if (!url || url.startsWith('data:')) return url;
+  try {
+    const response = await fetch(url, { mode: 'cors', cache: 'no-store' });
+    if (!response.ok) return url;
+    const blob = await response.blob();
+    return await new Promise<string>((resolve) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve((reader.result as string) || url);
+      reader.onerror = () => resolve(url);
+      reader.readAsDataURL(blob);
+    });
+  } catch {
+    return url;
+  }
+}
+
 export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({ os, onClose }) => {
   const areaImpressaoRef = useRef<HTMLDivElement>(null);
   const [gerandoPdf, setGerandoPdf] = useState(false);
+
+  // Estados locais com imagens em Base64 garantidas para o PDF
+  const [assinaturaBase64, setAssinaturaBase64] = useState<string | null>(
+    os.assinatura_url || null
+  );
+  const [fotosBase64, setFotosBase64] = useState<Record<string, string>>({});
 
   const codigoExibido = os.codigo_os || `OS-${String(os.numero_os).padStart(4, '0')}`;
   const duracaoFormatada = calcularDuracao(os.inicio_em, os.fim_em);
   const fotosAntes = (os.os_fotos || []).filter((f) => f.tipo === 'antes');
   const fotosDepois = (os.os_fotos || []).filter((f) => f.tipo === 'depois');
+
+  // Pré-carrega assinatura e fotos em Base64 assim que o modal abre
+  useEffect(() => {
+    let ativo = true;
+
+    const carregarImagensLocais = async () => {
+      if (os.assinatura_url) {
+        const b64Assinatura = await urlParaBase64(os.assinatura_url);
+        if (ativo) setAssinaturaBase64(b64Assinatura);
+      }
+
+      if (os.os_fotos && os.os_fotos.length > 0) {
+        const mapa: Record<string, string> = {};
+        await Promise.all(
+          os.os_fotos.map(async (f) => {
+            mapa[f.id] = await urlParaBase64(f.url_publica);
+          })
+        );
+        if (ativo) setFotosBase64(mapa);
+      }
+    };
+
+    carregarImagensLocais();
+    return () => {
+      ativo = false;
+    };
+  }, [os.assinatura_url, os.os_fotos]);
 
   // Monta a mensagem completa para o WhatsApp começando com *ORDEM DE SERVIÇO*
   const montarMensagemWhatsApp = () => {
@@ -91,7 +142,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({ os, onCl
     return linhas.join('\n');
   };
 
-  // Abre o WhatsApp IMEDIATAMENTE no clique (sem bloqueio de popup no celular)
+  // Abre o WhatsApp IMEDIATAMENTE no clique
   const handleAbrirWhatsAppDireto = () => {
     const mensagem = montarMensagemWhatsApp();
     const telefoneLimpo = (os.lojas?.telefone || os.lojas?.contato_local || '').replace(/\D/g, '');
@@ -106,7 +157,6 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({ os, onCl
       ? `https://wa.me/${numeroWhatsApp}?text=${encodeURIComponent(mensagem)}`
       : `https://api.whatsapp.com/send?text=${encodeURIComponent(mensagem)}`;
 
-    // No celular, usar location.href garante abertura direta do app WhatsApp
     const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
     if (isMobile) {
       window.location.href = urlWhatsApp;
@@ -115,12 +165,19 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({ os, onCl
     }
   };
 
-  // Gera o arquivo .PDF e compartilha (no celular) ou baixa (no PC)
+  // Gera o arquivo .PDF com a assinatura garantida e compartilha/baixa
   const handlePdfOuCompartilharArquivo = async (compartilharNoCelular: boolean) => {
     if (!areaImpressaoRef.current) return;
     setGerandoPdf(true);
 
     try {
+      // Garante que a assinatura já esteja convertida em Base64 antes de capturar o PDF
+      if (os.assinatura_url && (!assinaturaBase64 || !assinaturaBase64.startsWith('data:'))) {
+        const b64 = await urlParaBase64(os.assinatura_url);
+        setAssinaturaBase64(b64);
+        await new Promise((r) => setTimeout(r, 120));
+      }
+
       const nomeArquivo = `${codigoExibido}_${(os.lojas?.nome || 'Cliente')
         .replace(/[^a-zA-Z0-9_-]/g, '_')
         .slice(0, 30)}.pdf`;
@@ -128,8 +185,8 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({ os, onCl
       const opcoes = {
         margin: 8,
         filename: nomeArquivo,
-        image: { type: 'jpeg' as const, quality: 0.95 },
-        html2canvas: { scale: 2, useCORS: true, allowTaint: true, logging: false },
+        image: { type: 'jpeg' as const, quality: 0.98 },
+        html2canvas: { scale: 2, useCORS: true, logging: false },
         jsPDF: { unit: 'mm' as const, format: 'a4' as const, orientation: 'portrait' as const },
       };
 
@@ -149,7 +206,6 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({ os, onCl
         return;
       }
 
-      // Download direto do PDF
       const url = URL.createObjectURL(arquivoPdf);
       const link = document.createElement('a');
       link.href = url;
@@ -160,7 +216,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({ os, onCl
       URL.revokeObjectURL(url);
     } catch (err) {
       console.error('Erro ao gerar PDF:', err);
-      alert('Não foi possível gerar o PDF automático neste navegador. Use a opção Imprimir/Salvar PDF.');
+      alert('Não foi possível gerar o PDF automático neste navegador. Use a opção Imprimir.');
       window.print();
     } finally {
       setGerandoPdf(false);
@@ -376,9 +432,8 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({ os, onCl
                       className="border rounded-xl overflow-hidden bg-slate-50 text-center"
                     >
                       <img
-                        src={foto.url_publica}
+                        src={fotosBase64[foto.id] || foto.url_publica}
                         alt={foto.tipo}
-                        crossOrigin="anonymous"
                         className="w-full h-32 object-cover"
                       />
                       <span className="block py-1 text-[10px] font-extrabold uppercase text-slate-600">
@@ -405,13 +460,12 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({ os, onCl
               </div>
 
               <div className="text-center">
-                {os.assinatura_url ? (
+                {assinaturaBase64 ? (
                   <div className="inline-block border border-slate-300 rounded-xl p-2 bg-slate-50">
                     <img
-                      src={os.assinatura_url}
+                      src={assinaturaBase64}
                       alt="Assinatura do responsável"
-                      crossOrigin="anonymous"
-                      className="h-16 mx-auto"
+                      className="h-16 mx-auto object-contain"
                     />
                     <p className="text-[10px] text-slate-500 border-t border-slate-300 mt-1 pt-1">
                       Assinatura Digital do Responsável
