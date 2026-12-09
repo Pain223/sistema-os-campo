@@ -17,6 +17,7 @@ import {
 import html2pdf from 'html2pdf.js';
 import { OrdemServico, OSFoto, Loja } from '../../types/database';
 import { SERVICO_LABELS, formatarDataHora, calcularDuracao } from '../../lib/utils';
+import { supabase } from '../../lib/supabase';
 
 type LojaComExtras = Loja & {
   cnpj_cpf?: string | null;
@@ -37,21 +38,60 @@ interface ModalComprovanteOSProps {
   onClose: () => void;
 }
 
-// Converte qualquer URL externa (Supabase Storage) para DataURL Base64 local, evitando bloqueio CORS no PDF
-async function urlParaBase64(url: string): Promise<string> {
-  if (!url || url.startsWith('data:')) return url;
+// Baixa a imagem diretamente pelo SDK autenticado do Supabase Storage ou via fetch e converte em PNG Base64 com fundo branco
+async function carregarImagemComoBase64Seguro(url: string): Promise<string | null> {
+  if (!url) return null;
+  if (url.startsWith('data:')) return url;
+
   try {
-    const response = await fetch(url, { mode: 'cors', cache: 'no-store' });
-    if (!response.ok) return url;
-    const blob = await response.blob();
-    return await new Promise<string>((resolve) => {
-      const reader = new FileReader();
-      reader.onloadend = () => resolve((reader.result as string) || url);
-      reader.onerror = () => resolve(url);
-      reader.readAsDataURL(blob);
-    });
-  } catch {
-    return url;
+    let blob: Blob | null = null;
+
+    // 1. Tenta baixar pelo SDK autenticado do Supabase se for do bucket evidencias-os
+    const marcador = '/evidencias-os/';
+    const idx = url.indexOf(marcador);
+    if (idx !== -1) {
+      const caminhoArquivo = decodeURIComponent(url.slice(idx + marcador.length).split('?')[0]);
+      const { data } = await supabase.storage.from('evidencias-os').download(caminhoArquivo);
+      if (data) blob = data;
+    }
+
+    // 2. Fallback via fetch direto
+    if (!blob) {
+      const resp = await fetch(url, { cache: 'no-store' });
+      if (resp.ok) blob = await resp.blob();
+    }
+
+    if (!blob) return null;
+
+    // 3. Desenha em um <canvas> com fundo branco sólido para garantir compatibilidade 100% com jsPDF/html2canvas
+    const objectUrl = URL.createObjectURL(blob);
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          canvas.width = img.naturalWidth || 400;
+          canvas.height = img.naturalHeight || 160;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            reject(new Error('Sem contexto 2D'));
+            return;
+          }
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/png'));
+        };
+        img.onerror = () => reject(new Error('Falha ao decodificar imagem'));
+        img.src = objectUrl;
+      });
+      return dataUrl;
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
+  } catch (err) {
+    console.error('Erro ao converter imagem para Base64:', err);
+    return null;
   }
 }
 
@@ -59,10 +99,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({ os, onCl
   const areaImpressaoRef = useRef<HTMLDivElement>(null);
   const [gerandoPdf, setGerandoPdf] = useState(false);
 
-  // Estados locais com imagens em Base64 garantidas para o PDF
-  const [assinaturaBase64, setAssinaturaBase64] = useState<string | null>(
-    os.assinatura_url || null
-  );
+  const [assinaturaBase64, setAssinaturaBase64] = useState<string | null>(null);
   const [fotosBase64, setFotosBase64] = useState<Record<string, string>>({});
 
   const codigoExibido = os.codigo_os || `OS-${String(os.numero_os).padStart(4, '0')}`;
@@ -70,34 +107,35 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({ os, onCl
   const fotosAntes = (os.os_fotos || []).filter((f) => f.tipo === 'antes');
   const fotosDepois = (os.os_fotos || []).filter((f) => f.tipo === 'depois');
 
-  // Pré-carrega assinatura e fotos em Base64 assim que o modal abre
   useEffect(() => {
     let ativo = true;
 
-    const carregarImagensLocais = async () => {
+    const prepararImagens = async () => {
       if (os.assinatura_url) {
-        const b64Assinatura = await urlParaBase64(os.assinatura_url);
-        if (ativo) setAssinaturaBase64(b64Assinatura);
+        const b64Assinatura = await carregarImagemComoBase64Seguro(os.assinatura_url);
+        if (ativo) setAssinaturaBase64(b64Assinatura || os.assinatura_url);
+      } else {
+        setAssinaturaBase64(null);
       }
 
       if (os.os_fotos && os.os_fotos.length > 0) {
         const mapa: Record<string, string> = {};
         await Promise.all(
           os.os_fotos.map(async (f) => {
-            mapa[f.id] = await urlParaBase64(f.url_publica);
+            const b64 = await carregarImagemComoBase64Seguro(f.url_publica);
+            mapa[f.id] = b64 || f.url_publica;
           })
         );
         if (ativo) setFotosBase64(mapa);
       }
     };
 
-    carregarImagensLocais();
+    prepararImagens();
     return () => {
       ativo = false;
     };
   }, [os.assinatura_url, os.os_fotos]);
 
-  // Monta a mensagem completa para o WhatsApp começando com *ORDEM DE SERVIÇO*
   const montarMensagemWhatsApp = () => {
     const linhas: string[] = [
       '*ORDEM DE SERVIÇO*',
@@ -142,7 +180,6 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({ os, onCl
     return linhas.join('\n');
   };
 
-  // Abre o WhatsApp IMEDIATAMENTE no clique
   const handleAbrirWhatsAppDireto = () => {
     const mensagem = montarMensagemWhatsApp();
     const telefoneLimpo = (os.lojas?.telefone || os.lojas?.contato_local || '').replace(/\D/g, '');
@@ -165,17 +202,18 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({ os, onCl
     }
   };
 
-  // Gera o arquivo .PDF com a assinatura garantida e compartilha/baixa
   const handlePdfOuCompartilharArquivo = async (compartilharNoCelular: boolean) => {
     if (!areaImpressaoRef.current) return;
     setGerandoPdf(true);
 
     try {
-      // Garante que a assinatura já esteja convertida em Base64 antes de capturar o PDF
+      // Se a assinatura ainda não estiver em Base64, força a conversão antes de gerar o PDF
       if (os.assinatura_url && (!assinaturaBase64 || !assinaturaBase64.startsWith('data:'))) {
-        const b64 = await urlParaBase64(os.assinatura_url);
-        setAssinaturaBase64(b64);
-        await new Promise((r) => setTimeout(r, 120));
+        const b64 = await carregarImagemComoBase64Seguro(os.assinatura_url);
+        if (b64) {
+          setAssinaturaBase64(b64);
+          await new Promise((r) => setTimeout(r, 200));
+        }
       }
 
       const nomeArquivo = `${codigoExibido}_${(os.lojas?.nome || 'Cliente')
@@ -460,10 +498,10 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({ os, onCl
               </div>
 
               <div className="text-center">
-                {assinaturaBase64 ? (
-                  <div className="inline-block border border-slate-300 rounded-xl p-2 bg-slate-50">
+                {os.assinatura_url ? (
+                  <div className="inline-block border border-slate-300 rounded-xl p-2 bg-white">
                     <img
-                      src={assinaturaBase64}
+                      src={assinaturaBase64 || os.assinatura_url}
                       alt="Assinatura do responsável"
                       className="h-16 mx-auto object-contain"
                     />
