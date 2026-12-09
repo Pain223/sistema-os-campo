@@ -62,19 +62,6 @@ interface InsumoCatalogo {
   unidade: string;
 }
 
-interface HistoricoOSResumo {
-  id: string;
-  numero_os: number;
-  codigo_os?: string | null;
-  tipo_servico: TipoServico;
-  status: StatusOS;
-  relatorio_texto: string;
-  criado_em: string;
-  aparelho_id?: string | null;
-  setor_id?: string | null;
-  perfis?: { nome: string } | null;
-}
-
 const INSUMOS_FALLBACK: InsumoCatalogo[] = [
   { id: 'fb-1', nome: 'Cabo de Rede Cat5e/Cat6 (m)', categoria: 'Rede e Dados', unidade: 'm' },
   { id: 'fb-2', nome: 'Conector RJ45 Macho', categoria: 'Rede e Dados', unidade: 'un' },
@@ -126,7 +113,7 @@ export const TecnicoDashboard: React.FC = () => {
   // Setores, Equipamentos e Histórico da Loja Selecionada
   const [setoresLoja, setSetoresLoja] = useState<LojaSetor[]>([]);
   const [aparelhosLoja, setAparelhosLoja] = useState<LojaAparelho[]>([]);
-  const [historicoLoja, setHistoricoLoja] = useState<HistoricoOSResumo[]>([]);
+  const [historicoLoja, setHistoricoLoja] = useState<OrdemServicoEditavel[]>([]);
   const [setorSelecionadoId, setSetorSelecionadoId] = useState<string>('');
   const [aparelhoSelecionadoId, setAparelhoSelecionadoId] = useState<string>('');
   const [mostrarHistorico, setMostrarHistorico] = useState(false);
@@ -254,17 +241,15 @@ export const TecnicoDashboard: React.FC = () => {
       supabase.from('loja_aparelhos').select('*').eq('loja_id', lojaId).order('nome'),
       supabase
         .from('ordens_servico')
-        .select(
-          'id, numero_os, codigo_os, tipo_servico, status, relatorio_texto, criado_em, aparelho_id, setor_id, perfis(nome)'
-        )
+        .select('*, lojas(*), perfis(*), os_fotos(*)')
         .eq('loja_id', lojaId)
         .order('criado_em', { ascending: false })
-        .limit(15),
+        .limit(20),
     ]);
 
     setSetoresLoja((setData as LojaSetor[]) || []);
     setAparelhosLoja((apData as LojaAparelho[]) || []);
-    setHistoricoLoja((histData as unknown as HistoricoOSResumo[]) || []);
+    setHistoricoLoja((histData as OrdemServicoEditavel[]) || []);
   };
 
   useEffect(() => {
@@ -797,7 +782,7 @@ export const TecnicoDashboard: React.FC = () => {
               )}
             </section>
 
-            {/* Bloco para editar Ordens de Serviço antigas */}
+            {/* Bloco para editar Ordens de Serviço antigas na tela inicial */}
             {ordensAnteriores.length > 0 && (
               <section className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3">
                 <h2 className="font-extrabold text-slate-900 text-sm flex items-center gap-2">
@@ -836,7 +821,7 @@ export const TecnicoDashboard: React.FC = () => {
           </>
         ) : (
           <form onSubmit={enviarRelatorio} className="space-y-5">
-            {/* Cabeçalho da Loja Selecionada + Botão Histórico */}
+            {/* Cabeçalho da Loja Selecionada + Botão Histórico com Edição */}
             <div className="bg-blue-600 text-white rounded-2xl p-4 shadow-md space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div>
@@ -878,7 +863,7 @@ export const TecnicoDashboard: React.FC = () => {
               )}
 
               {mostrarHistorico && (
-                <div className="bg-white text-slate-800 rounded-xl p-3 space-y-2.5 max-h-60 overflow-y-auto">
+                <div className="bg-white text-slate-800 rounded-xl p-3 space-y-2.5 max-h-64 overflow-y-auto">
                   {historicoFiltrado.length === 0 ? (
                     <p className="text-xs text-slate-400 text-center py-2">
                       Nenhuma OS anterior para este equipamento específico.
@@ -887,21 +872,30 @@ export const TecnicoDashboard: React.FC = () => {
                     historicoFiltrado.map((h) => (
                       <div
                         key={h.id}
-                        className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs space-y-1"
+                        className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-xs flex items-start justify-between gap-2"
                       >
-                        <div className="flex items-center justify-between font-bold">
-                          <span className="text-blue-700">
-                            {h.codigo_os || `OS-${String(h.numero_os).padStart(4, '0')}`} •{' '}
-                            {SERVICO_LABELS[h.tipo_servico].label}
-                          </span>
-                          <span className="text-[11px] text-slate-400">
-                            {formatarDataHora(h.criado_em)}
-                          </span>
+                        <div className="space-y-1 min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5 font-bold">
+                            <span className="text-blue-700">
+                              {h.codigo_os || `OS-${String(h.numero_os).padStart(4, '0')}`} •{' '}
+                              {SERVICO_LABELS[h.tipo_servico].label}
+                            </span>
+                            <span className="text-[11px] text-slate-400 font-normal">
+                              ({formatarDataHora(h.criado_em)})
+                            </span>
+                          </div>
+                          <p className="text-slate-600 line-clamp-2">{h.relatorio_texto}</p>
+                          {h.perfis?.nome && (
+                            <p className="text-[11px] text-slate-400">Técnico: {h.perfis.nome}</p>
+                          )}
                         </div>
-                        <p className="text-slate-600 line-clamp-2">{h.relatorio_texto}</p>
-                        {h.perfis?.nome && (
-                          <p className="text-[11px] text-slate-400">Técnico: {h.perfis.nome}</p>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => setOsParaEditar(h)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 font-bold text-[11px] shrink-0"
+                        >
+                          <Pencil className="w-3 h-3" /> Editar OS
+                        </button>
                       </div>
                     ))
                   )}
@@ -1396,7 +1390,10 @@ export const TecnicoDashboard: React.FC = () => {
         <ModalEditarOS
           os={osParaEditar}
           onClose={() => setOsParaEditar(null)}
-          onSalvo={carregarDadosIniciais}
+          onSalvo={() => {
+            carregarDadosIniciais();
+            if (lojaSelecionada) carregarDetalhesDaLoja(lojaSelecionada.id);
+          }}
         />
       )}
     </div>
