@@ -22,6 +22,7 @@ import {
   RefreshCw,
   Pencil,
   Calendar,
+  Users,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -36,6 +37,7 @@ import { SERVICO_LABELS, formatarDataHora, calcularDuracao } from '../lib/utils'
 import { ModalComprovanteOS } from '../components/shared/ModalComprovanteOS';
 import { ModalEditarOS, OrdemServicoEditavel } from '../components/shared/ModalEditarOS';
 import { AgendaAdmin } from '../components/admin/AgendaAdmin';
+import { EquipeAdmin } from '../components/admin/EquipeAdmin';
 
 interface LojaExpandida extends Loja {
   razao_social?: string | null;
@@ -91,7 +93,7 @@ interface InsumoItem {
 export const AdminDashboard: React.FC = () => {
   const { perfil, signOut } = useAuth();
   const [abaAtiva, setAbaAtiva] = useState<
-    'relatorios' | 'agenda' | 'lojas' | 'mapa' | 'graficos' | 'insumos' | 'checklists'
+    'relatorios' | 'agenda' | 'lojas' | 'equipe' | 'mapa' | 'graficos' | 'insumos' | 'checklists'
   >('relatorios');
 
   const [ordens, setOrdens] = useState<OrdemServicoExpandida[]>([]);
@@ -500,6 +502,16 @@ export const AdminDashboard: React.FC = () => {
               <Store className="w-4 h-4" /> Clientes / Equipamentos
             </button>
             <button
+              onClick={() => setAbaAtiva('equipe')}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold transition ${
+                abaAtiva === 'equipe'
+                  ? 'bg-blue-600 text-white'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <Users className="w-4 h-4" /> Equipe
+            </button>
+            <button
               onClick={() => setAbaAtiva('mapa')}
               className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-xs font-bold transition ${
                 abaAtiva === 'mapa'
@@ -734,8 +746,17 @@ export const AdminDashboard: React.FC = () => {
           </>
         )}
 
-        {/* ================= ABA AGENDA (DIÁRIA, SEMANAL E MENSAL) ================= */}
+        {/* ================= ABA AGENDA ================= */}
         {abaAtiva === 'agenda' && <AgendaAdmin lojas={lojas} tecnicos={tecnicos} />}
+
+        {/* ================= ABA EQUIPE / FUNCIONÁRIOS ================= */}
+        {abaAtiva === 'equipe' && (
+          <EquipeAdmin
+            tecnicos={tecnicos}
+            perfilAtualId={perfil?.id}
+            onAtualizar={carregarTudo}
+          />
+        )}
 
         {/* ================= ABA 2: CLIENTES, SETORES, EQUIPAMENTOS E HISTÓRICO ================= */}
         {abaAtiva === 'lojas' && (
