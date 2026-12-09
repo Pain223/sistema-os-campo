@@ -21,6 +21,7 @@ import {
   History,
   ChevronDown,
   ChevronUp,
+  Pencil,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -34,6 +35,7 @@ import {
 } from '../types/database';
 import { SERVICO_LABELS, dataUrlToBlob, formatarDataHora } from '../lib/utils';
 import { SignaturePad } from '../components/shared/SignaturePad';
+import { ModalEditarOS, OrdemServicoEditavel } from '../components/shared/ModalEditarOS';
 
 interface LojaSetor {
   id: string;
@@ -105,6 +107,10 @@ export const TecnicoDashboard: React.FC = () => {
   const [templates, setTemplates] = useState<ChecklistTemplate[]>([]);
   const [catalogoInsumos, setCatalogoInsumos] = useState<InsumoCatalogo[]>(INSUMOS_FALLBACK);
   const [categoriaInsumoFiltro, setCategoriaInsumoFiltro] = useState<string>('Todas');
+
+  // OS anteriores para edição
+  const [ordensAnteriores, setOrdensAnteriores] = useState<OrdemServicoEditavel[]>([]);
+  const [osParaEditar, setOsParaEditar] = useState<OrdemServicoEditavel | null>(null);
 
   // Seleção e cadastro de Cliente / Loja
   const [buscaLoja, setBuscaLoja] = useState('');
@@ -210,22 +216,32 @@ export const TecnicoDashboard: React.FC = () => {
   }, [perfil?.id, lojaSelecionada]);
 
   const carregarDadosIniciais = async () => {
-    const [{ data: lojasData }, { data: templatesData }, { data: insumosData }] =
-      await Promise.all([
-        supabase.from('lojas').select('*').order('nome'),
-        supabase.from('checklist_templates').select('*').eq('ativo', true).order('ordem'),
-        supabase
-          .from('insumos_catalogo')
-          .select('id, nome, categoria, unidade')
-          .eq('ativo', true)
-          .order('categoria')
-          .order('nome'),
-      ]);
+    const [
+      { data: lojasData },
+      { data: templatesData },
+      { data: insumosData },
+      { data: osAntigasData },
+    ] = await Promise.all([
+      supabase.from('lojas').select('*').order('nome'),
+      supabase.from('checklist_templates').select('*').eq('ativo', true).order('ordem'),
+      supabase
+        .from('insumos_catalogo')
+        .select('id, nome, categoria, unidade')
+        .eq('ativo', true)
+        .order('categoria')
+        .order('nome'),
+      supabase
+        .from('ordens_servico')
+        .select('*, lojas(*), perfis(*), os_fotos(*)')
+        .order('criado_em', { ascending: false })
+        .limit(30),
+    ]);
     if (lojasData) setLojas(lojasData);
     if (templatesData) setTemplates(templatesData);
     if (insumosData && insumosData.length > 0) {
       setCatalogoInsumos(insumosData as InsumoCatalogo[]);
     }
+    if (osAntigasData) setOrdensAnteriores(osAntigasData as OrdemServicoEditavel[]);
   };
 
   useEffect(() => {
@@ -551,6 +567,7 @@ export const TecnicoDashboard: React.FC = () => {
       setMotivoPendencia('');
       setStatusOS('concluido');
       setCodigoOsEnviada(codigoGerado);
+      carregarDadosIniciais();
       setTimeout(() => setCodigoOsEnviada(null), 6000);
     } catch (err) {
       console.error(err);
@@ -641,140 +658,182 @@ export const TecnicoDashboard: React.FC = () => {
         )}
 
         {!lojaSelecionada ? (
-          <section className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="font-extrabold text-slate-900 flex items-center gap-2">
-                <Store className="w-5 h-5 text-blue-600" /> Selecione o Cliente / Loja
-              </h2>
-              <button
-                type="button"
-                onClick={() => setMostraNovaLoja(!mostraNovaLoja)}
-                className="inline-flex items-center gap-1 text-xs font-bold bg-blue-50 text-blue-700 hover:bg-blue-100 px-3 py-1.5 rounded-xl transition"
-              >
-                <Plus className="w-4 h-4" /> Novo Cliente
-              </button>
-            </div>
+          <>
+            <section className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-4">
+              <div className="flex items-center justify-between">
+                <h2 className="font-extrabold text-slate-900 flex items-center gap-2">
+                  <Store className="w-5 h-5 text-blue-600" /> Selecione o Cliente / Loja
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setMostraNovaLoja(!mostraNovaLoja)}
+                  className="inline-flex items-center gap-1 text-xs font-bold bg-blue-50 text-blue-700 hover:bg-blue-100 px-3 py-1.5 rounded-xl transition"
+                >
+                  <Plus className="w-4 h-4" /> Novo Cliente
+                </button>
+              </div>
 
-            {mostraNovaLoja ? (
-              <form onSubmit={criarNovaLoja} className="bg-slate-50 p-4 rounded-xl border space-y-3">
-                <h3 className="text-xs font-bold uppercase text-slate-600">
-                  Cadastrar Novo Cliente / Unidade
-                </h3>
-                <input
-                  type="text"
-                  required
-                  placeholder="Nome do Cliente / Loja (ex.: Loja Centro - Filial 04) *"
-                  value={novaLojaNome}
-                  onChange={(e) => setNovaLojaNome(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"
-                />
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {mostraNovaLoja ? (
+                <form
+                  onSubmit={criarNovaLoja}
+                  className="bg-slate-50 p-4 rounded-xl border space-y-3"
+                >
+                  <h3 className="text-xs font-bold uppercase text-slate-600">
+                    Cadastrar Novo Cliente / Unidade
+                  </h3>
                   <input
                     type="text"
-                    placeholder="CNPJ / CPF (opcional)"
-                    value={novaLojaCnpj}
-                    onChange={(e) => setNovaLojaCnpj(e.target.value)}
+                    required
+                    placeholder="Nome do Cliente / Loja (ex.: Loja Centro - Filial 04) *"
+                    value={novaLojaNome}
+                    onChange={(e) => setNovaLojaNome(e.target.value)}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"
+                  />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <input
+                      type="text"
+                      placeholder="CNPJ / CPF (opcional)"
+                      value={novaLojaCnpj}
+                      onChange={(e) => setNovaLojaCnpj(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Telefone / WhatsApp"
+                      value={novaLojaTelefone}
+                      onChange={(e) => setNovaLojaTelefone(e.target.value)}
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"
+                    />
+                  </div>
+                  <input
+                    type="text"
+                    required
+                    placeholder="Endereço completo *"
+                    value={novaLojaEndereco}
+                    onChange={(e) => setNovaLojaEndereco(e.target.value)}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"
                   />
                   <input
                     type="text"
-                    placeholder="Telefone / WhatsApp"
-                    value={novaLojaTelefone}
-                    onChange={(e) => setNovaLojaTelefone(e.target.value)}
+                    placeholder="Observações / Nome do gerente (opcional)"
+                    value={novaLojaObs}
+                    onChange={(e) => setNovaLojaObs(e.target.value)}
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"
                   />
-                </div>
-                <input
-                  type="text"
-                  required
-                  placeholder="Endereço completo *"
-                  value={novaLojaEndereco}
-                  onChange={(e) => setNovaLojaEndereco(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"
-                />
-                <input
-                  type="text"
-                  placeholder="Observações / Nome do gerente (opcional)"
-                  value={novaLojaObs}
-                  onChange={(e) => setNovaLojaObs(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"
-                />
-                <div className="flex gap-2 pt-1">
-                  <button
-                    type="submit"
-                    className="flex-1 py-2.5 bg-blue-600 text-white font-bold text-xs rounded-xl"
-                  >
-                    Salvar e Iniciar Atendimento
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMostraNovaLoja(false)}
-                    className="px-4 py-2.5 bg-slate-200 text-slate-700 font-bold text-xs rounded-xl"
-                  >
-                    Cancelar
-                  </button>
-                </div>
-              </form>
-            ) : (
-              <>
-                <div className="relative">
-                  <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
-                  <input
-                    type="text"
-                    placeholder="Buscar cliente por nome ou endereço..."
-                    value={buscaLoja}
-                    onChange={(e) => setBuscaLoja(e.target.value)}
-                    className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-300 text-sm"
-                  />
-                </div>
+                  <div className="flex gap-2 pt-1">
+                    <button
+                      type="submit"
+                      className="flex-1 py-2.5 bg-blue-600 text-white font-bold text-xs rounded-xl"
+                    >
+                      Salvar e Iniciar Atendimento
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMostraNovaLoja(false)}
+                      className="px-4 py-2.5 bg-slate-200 text-slate-700 font-bold text-xs rounded-xl"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <>
+                  <div className="relative">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3.5" />
+                    <input
+                      type="text"
+                      placeholder="Buscar cliente por nome ou endereço..."
+                      value={buscaLoja}
+                      onChange={(e) => setBuscaLoja(e.target.value)}
+                      className="w-full pl-10 pr-4 py-2.5 rounded-xl border border-slate-300 text-sm"
+                    />
+                  </div>
 
-                <div className="divide-y divide-slate-100 max-h-96 overflow-y-auto">
-                  {lojasFiltradas.length === 0 ? (
-                    <p className="text-center text-xs text-slate-400 py-8">
-                      Nenhum cliente encontrado. Clique em "+ Novo Cliente" para cadastrar.
-                    </p>
-                  ) : (
-                    lojasFiltradas.map((loja) => (
-                      <div
-                        key={loja.id}
-                        onClick={() => selecionarLoja(loja)}
-                        role="button"
-                        tabIndex={0}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            selecionarLoja(loja);
-                          }
-                        }}
-                        className="w-full text-left py-3.5 px-2 hover:bg-slate-50 transition flex items-center justify-between gap-2 group cursor-pointer"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <p className="font-bold text-sm text-slate-900 group-hover:text-blue-600 truncate">
-                            {loja.nome}
-                          </p>
-                          <p className="text-xs text-slate-500 truncate">{loja.endereco}</p>
+                  <div className="divide-y divide-slate-100 max-h-96 overflow-y-auto">
+                    {lojasFiltradas.length === 0 ? (
+                      <p className="text-center text-xs text-slate-400 py-8">
+                        Nenhum cliente encontrado. Clique em "+ Novo Cliente" para cadastrar.
+                      </p>
+                    ) : (
+                      lojasFiltradas.map((loja) => (
+                        <div
+                          key={loja.id}
+                          onClick={() => selecionarLoja(loja)}
+                          role="button"
+                          tabIndex={0}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              selecionarLoja(loja);
+                            }
+                          }}
+                          className="w-full text-left py-3.5 px-2 hover:bg-slate-50 transition flex items-center justify-between gap-2 group cursor-pointer"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="font-bold text-sm text-slate-900 group-hover:text-blue-600 truncate">
+                              {loja.nome}
+                            </p>
+                            <p className="text-xs text-slate-500 truncate">{loja.endereco}</p>
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <span className="text-xs font-bold text-blue-600 bg-blue-50 px-3 py-1.5 rounded-lg">
+                              Selecionar
+                            </span>
+                            <button
+                              type="button"
+                              disabled={removendoLojaId === loja.id}
+                              onClick={(e) => removerLoja(e, loja)}
+                              className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition disabled:opacity-50"
+                              title="Remover cliente"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
                         </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className="text-xs font-bold text-blue-600 bg-blue-50 px-3 py-1.5 rounded-lg">
-                            Selecionar
-                          </span>
-                          <button
-                            type="button"
-                            disabled={removendoLojaId === loja.id}
-                            onClick={(e) => removerLoja(e, loja)}
-                            className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition disabled:opacity-50"
-                            title="Remover cliente"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
+                      ))
+                    )}
+                  </div>
+                </>
+              )}
+            </section>
+
+            {/* Bloco para editar Ordens de Serviço antigas */}
+            {ordensAnteriores.length > 0 && (
+              <section className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3">
+                <h2 className="font-extrabold text-slate-900 text-sm flex items-center gap-2">
+                  <FileText className="w-4 h-4 text-amber-600" /> Ordens de Serviço Enviadas
+                  (Editar)
+                </h2>
+                <div className="divide-y divide-slate-100 max-h-80 overflow-y-auto">
+                  {ordensAnteriores.map((osItem) => (
+                    <div
+                      key={osItem.id}
+                      className="py-3 flex items-center justify-between gap-3 text-xs"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="font-extrabold text-blue-700">
+                          {osItem.codigo_os || `OS-${String(osItem.numero_os).padStart(4, '0')}`} •{' '}
+                          <span className="text-slate-900">{osItem.lojas?.nome}</span>
+                        </p>
+                        <p className="text-slate-500 truncate mt-0.5">{osItem.relatorio_texto}</p>
+                        <p className="text-[11px] text-slate-400 mt-0.5">
+                          {formatarDataHora(osItem.criado_em)} •{' '}
+                          {SERVICO_LABELS[osItem.tipo_servico].label}
+                        </p>
                       </div>
-                    ))
-                  )}
+                      <button
+                        type="button"
+                        onClick={() => setOsParaEditar(osItem)}
+                        className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 font-bold shrink-0"
+                      >
+                        <Pencil className="w-3.5 h-3.5" /> Editar
+                      </button>
+                    </div>
+                  ))}
                 </div>
-              </>
+              </section>
             )}
-          </section>
+          </>
         ) : (
           <form onSubmit={enviarRelatorio} className="space-y-5">
             {/* Cabeçalho da Loja Selecionada + Botão Histórico */}
@@ -1332,6 +1391,14 @@ export const TecnicoDashboard: React.FC = () => {
           </form>
         )}
       </main>
+
+      {osParaEditar && (
+        <ModalEditarOS
+          os={osParaEditar}
+          onClose={() => setOsParaEditar(null)}
+          onSalvo={carregarDadosIniciais}
+        />
+      )}
     </div>
   );
 };

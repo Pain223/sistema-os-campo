@@ -20,6 +20,7 @@ import {
   Building2,
   ExternalLink,
   RefreshCw,
+  Pencil,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -32,6 +33,7 @@ import {
 } from '../types/database';
 import { SERVICO_LABELS, formatarDataHora, calcularDuracao } from '../lib/utils';
 import { ModalComprovanteOS } from '../components/shared/ModalComprovanteOS';
+import { ModalEditarOS, OrdemServicoEditavel } from '../components/shared/ModalEditarOS';
 
 interface LojaExpandida extends Loja {
   razao_social?: string | null;
@@ -107,6 +109,7 @@ export const AdminDashboard: React.FC = () => {
 
   // Modais e seleções
   const [osSelecionada, setOsSelecionada] = useState<OrdemServicoExpandida | null>(null);
+  const [osParaEditar, setOsParaEditar] = useState<OrdemServicoEditavel | null>(null);
   const [lojaProntuario, setLojaProntuario] = useState<LojaExpandida | null>(null);
   const [filtroAparelhoHistorico, setFiltroAparelhoHistorico] = useState<string>('todos');
 
@@ -693,12 +696,20 @@ export const AdminDashboard: React.FC = () => {
                               )}
                             </td>
                             <td className="py-3.5 px-4 text-right">
-                              <button
-                                onClick={() => setOsSelecionada(os)}
-                                className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-600 hover:bg-blue-50 px-3 py-1.5 rounded-lg transition"
-                              >
-                                <Eye className="w-4 h-4" /> Ver OS / PDF
-                              </button>
+                              <div className="inline-flex items-center justify-end gap-1.5">
+                                <button
+                                  onClick={() => setOsParaEditar(os as OrdemServicoEditavel)}
+                                  className="inline-flex items-center gap-1 text-xs font-bold text-amber-700 hover:bg-amber-50 px-2.5 py-1.5 rounded-lg transition"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" /> Editar
+                                </button>
+                                <button
+                                  onClick={() => setOsSelecionada(os)}
+                                  className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-600 hover:bg-blue-50 px-3 py-1.5 rounded-lg transition"
+                                >
+                                  <Eye className="w-4 h-4" /> Ver OS / PDF
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         );
@@ -1148,12 +1159,20 @@ export const AdminDashboard: React.FC = () => {
                                 {formatarDataHora(os.criado_em)} • Técnico: {os.perfis?.nome}
                               </p>
                             </div>
-                            <button
-                              onClick={() => setOsSelecionada(os)}
-                              className="text-xs font-bold text-blue-600 bg-white border px-3 py-1.5 rounded-lg shrink-0"
-                            >
-                              Abrir OS
-                            </button>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                onClick={() => setOsParaEditar(os as OrdemServicoEditavel)}
+                                className="text-xs font-bold text-amber-700 bg-amber-50 border border-amber-200 px-3 py-1.5 rounded-lg"
+                              >
+                                Editar
+                              </button>
+                              <button
+                                onClick={() => setOsSelecionada(os)}
+                                className="text-xs font-bold text-blue-600 bg-white border px-3 py-1.5 rounded-lg"
+                              >
+                                Abrir OS
+                              </button>
+                            </div>
                           </div>
                         );
                       })
@@ -1503,6 +1522,14 @@ export const AdminDashboard: React.FC = () => {
 
       {osSelecionada && (
         <ModalComprovanteOS os={osSelecionada} onClose={() => setOsSelecionada(null)} />
+      )}
+
+      {osParaEditar && (
+        <ModalEditarOS
+          os={osParaEditar}
+          onClose={() => setOsParaEditar(null)}
+          onSalvo={carregarTudo}
+        />
       )}
     </div>
   );
