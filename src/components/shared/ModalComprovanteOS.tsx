@@ -64,10 +64,14 @@ function extrairCaminhoEvidenciasOS(url: string): string | null {
   if (idxAssinaturas !== -1) {
     return decodeURIComponent(url.slice(idxAssinaturas).split('?')[0]);
   }
+  const idxFotos = url.indexOf('fotos/');
+  if (idxFotos !== -1) {
+    return decodeURIComponent(url.slice(idxFotos).split('?')[0]);
+  }
   return null;
 }
 
-async function aguardarImagemPronta(imgEl: HTMLImageElement | null, timeoutMs = 2500): Promise<void> {
+async function aguardarImagemPronta(imgEl: HTMLImageElement | null, timeoutMs = 3000): Promise<void> {
   if (!imgEl) return;
   if (imgEl.complete && imgEl.naturalWidth > 0) {
     if (typeof imgEl.decode === 'function') {
@@ -172,6 +176,23 @@ async function carregarImagemComoBase64Seguro(url: string): Promise<string | nul
     });
   } catch (err) {
     console.error('Erro ao converter imagem para Base64:', err);
+    return null;
+  }
+}
+
+function capturarElementoImgParaBase64Branco(imgEl: HTMLImageElement | null): string | null {
+  if (!imgEl || !imgEl.complete || imgEl.naturalWidth === 0) return null;
+  try {
+    const canvas = document.createElement('canvas');
+    canvas.width = imgEl.naturalWidth;
+    canvas.height = imgEl.naturalHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(imgEl, 0, 0, canvas.width, canvas.height);
+    return canvas.toDataURL('image/png');
+  } catch {
     return null;
   }
 }
@@ -318,6 +339,15 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
             imgAssinaturaRef.current.src = srcFinalAssinatura;
           }
           await aguardarImagemPronta(imgAssinaturaRef.current);
+
+          if (!srcFinalAssinatura || !srcFinalAssinatura.startsWith('data:')) {
+            const capturado = capturarElementoImgParaBase64Branco(imgAssinaturaRef.current);
+            if (capturado) {
+              imgAssinaturaRef.current.src = capturado;
+              setAssinaturaBase64(capturado);
+              await aguardarImagemPronta(imgAssinaturaRef.current);
+            }
+          }
         }
       }
 
@@ -652,11 +682,12 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
 
               <div className="text-center">
                 {srcAssinaturaExibicao && !erroAssinatura ? (
-                  <div className="inline-block border border-slate-300 rounded-xl px-4 py-2 bg-white shadow-2xs min-w-[230px]">
+                  <div className="inline-block border border-slate-300 rounded-xl px-4 py-2 bg-white shadow-2xs min-w-[240px]">
                     <img
                       ref={imgAssinaturaRef}
                       src={srcAssinaturaExibicao}
                       alt="Assinatura do responsável"
+                      loading="eager"
                       onLoad={() => setErroAssinatura(false)}
                       onError={() => {
                         const el = imgAssinaturaRef.current;
@@ -666,7 +697,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
                           setErroAssinatura(true);
                         }
                       }}
-                      className="h-20 w-auto max-w-[240px] mx-auto object-contain bg-white"
+                      className="h-24 w-[220px] mx-auto object-contain bg-white block"
                     />
                     <p className="text-[10px] font-semibold text-slate-500 border-t border-slate-200 mt-1 pt-1">
                       Assinatura Digital do Responsável
