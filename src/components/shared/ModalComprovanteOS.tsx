@@ -317,7 +317,6 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
     setGerandoPdf(true);
 
     const imgEl = imgAssinaturaRef.current;
-    const prevVisibility = imgEl ? imgEl.style.visibility : '';
 
     try {
       let dadosAssinatura = assinaturaBase64
@@ -335,6 +334,10 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
           setAssinaturaBase64(carregada.dataUrl);
           setAssinaturaDims({ width: carregada.width, height: carregada.height });
         }
+      }
+
+      if (imgEl && dadosAssinatura?.dataUrl && imgEl.src !== dadosAssinatura.dataUrl) {
+        imgEl.src = dadosAssinatura.dataUrl;
       }
 
       if (os.os_fotos && os.os_fotos.length > 0) {
@@ -356,54 +359,8 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
         }
       }
 
-      // Calcula a posição da caixa de assinatura antes de ocultar o <img> para o html2canvas
-      let alvoPdf: {
-        pagina: number;
-        xMm: number;
-        yMm: number;
-        boxWMm: number;
-        boxHMm: number;
-      } | null = null;
-
-      const margemMm = 6;
-      if (areaImpressaoRef.current && (imgEl || boxAssinaturaRef.current)) {
-        const areaRect = areaImpressaoRef.current.getBoundingClientRect();
-        const refRect = (imgEl || boxAssinaturaRef.current)!.getBoundingClientRect();
-
-        if (areaRect.width > 0 && refRect.width > 0 && refRect.height > 0) {
-          const pageWidthMm = 210;
-          const pageHeightMm = 297;
-          const printableWidthMm = pageWidthMm - margemMm * 2;
-          const printableHeightMm = pageHeightMm - margemMm * 2;
-          const pxToMm = printableWidthMm / areaRect.width;
-
-          const relTopMm = (refRect.top - areaRect.top) * pxToMm;
-          const relLeftMm = (refRect.left - areaRect.left) * pxToMm;
-          const boxWMm = refRect.width * pxToMm;
-          const boxHMm = refRect.height * pxToMm;
-
-          const pagina = Math.max(1, Math.floor(relTopMm / printableHeightMm) + 1);
-          const yNaPaginaMm = relTopMm - (pagina - 1) * printableHeightMm;
-
-          alvoPdf = {
-            pagina,
-            xMm: margemMm + relLeftMm,
-            yMm: margemMm + yNaPaginaMm,
-            boxWMm,
-            boxHMm,
-          };
-        }
-      }
-
-      // Oculta o <img> durante a captura do html2canvas para não gerar quadrado vazio nem sobreposição errada
-      if (imgEl && dadosAssinatura?.dataUrl) {
-        imgEl.style.visibility = 'hidden';
-      }
-
       if (areaImpressaoRef.current) {
-        const imgs = Array.from(areaImpressaoRef.current.querySelectorAll('img')).filter(
-          (el) => el !== imgEl
-        );
+        const imgs = Array.from(areaImpressaoRef.current.querySelectorAll('img'));
         await Promise.all(imgs.map((el) => aguardarImagemPronta(el)));
         await new Promise<void>((resolve) =>
           requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
@@ -414,6 +371,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
         .replace(/[^a-zA-Z0-9_-]/g, '_')
         .slice(0, 30)}.pdf`;
 
+      const margemMm = 6;
       const opcoes = {
         margin: margemMm,
         filename: nomeArquivo,
@@ -425,30 +383,15 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
       const worker = html2pdf().set(opcoes).from(areaImpressaoRef.current).toPdf();
       const pdfDoc = await worker.get('pdf');
 
-      // Reproduz a assinatura diretamente no PDF dentro da área exata da caixa, mantendo proporção
-      if (dadosAssinatura?.dataUrl && dadosAssinatura.dataUrl.startsWith('data:image') && pdfDoc && alvoPdf) {
-        try {
-          const totalPaginas = pdfDoc.internal.getNumberOfPages();
-          if (alvoPdf.pagina <= totalPaginas) {
-            pdfDoc.setPage(alvoPdf.pagina);
-            const natW = dadosAssinatura.width || 480;
-            const natH = dadosAssinatura.height || 180;
-            const scale = Math.min(alvoPdf.boxWMm / natW, alvoPdf.boxHMm / natH);
-            const drawW = natW * scale;
-            const drawH = natH * scale;
-            const drawX = alvoPdf.xMm + (alvoPdf.boxWMm - drawW) / 2;
-            const drawY = alvoPdf.yMm + (alvoPdf.boxHMm - drawH) / 2;
-
-            pdfDoc.setFillColor(255, 255, 255);
-            pdfDoc.rect(alvoPdf.xMm, alvoPdf.yMm, alvoPdf.boxWMm, alvoPdf.boxHMm, 'F');
-            pdfDoc.addImage(dadosAssinatura.dataUrl, 'PNG', drawX, drawY, drawW, drawH);
-          }
-        } catch {
-          // segue com o PDF gerado
-        }
+      // Usa o arraybuffer do próprio pdfDoc após garantir que ele foi gerado, evitando sobrescrita pelo outputPdf('blob')
+      let pdfBlob: Blob;
+      if (pdfDoc && typeof pdfDoc.output === 'function') {
+        const arrayBuffer: ArrayBuffer = pdfDoc.output('arraybuffer');
+        pdfBlob = new Blob([arrayBuffer], { type: 'application/pdf' });
+      } else {
+        pdfBlob = await worker.outputPdf('blob');
       }
 
-      const pdfBlob: Blob = await worker.outputPdf('blob');
       const arquivoPdf = new File([pdfBlob], nomeArquivo, { type: 'application/pdf' });
 
       if (
@@ -476,9 +419,6 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
       alert('Não foi possível gerar o PDF automático neste navegador. Use a opção Imprimir.');
       window.print();
     } finally {
-      if (imgEl) {
-        imgEl.style.visibility = prevVisibility;
-      }
       setGerandoPdf(false);
     }
   };
@@ -726,7 +666,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
             {/* 1) Assinatura e Validação acima das fotos, sem quebrar ao meio entre páginas */}
             <div
               style={ESTILO_SEM_CORTE}
-              className="pt-4 border-t-2 border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-4 items-center text-xs bg-slate-50/70 p-4 rounded-xl"
+              className="pt-3 border-t-2 border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-3 items-center text-xs bg-slate-50/70 p-3.5 rounded-xl"
             >
               <div className="space-y-1">
                 <p className="font-extrabold uppercase tracking-wider text-blue-700 flex items-center gap-1.5">
@@ -744,7 +684,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
                 {srcAssinaturaExibicao ? (
                   <div
                     ref={boxAssinaturaRef}
-                    className="inline-block border border-slate-300 rounded-xl px-4 py-2 bg-white shadow-2xs"
+                    className="inline-block border border-slate-300 rounded-lg px-3 py-1.5 bg-white"
                   >
                     <img
                       ref={imgAssinaturaRef}
@@ -760,7 +700,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
                           setAssinaturaCarregada(false);
                         }
                       }}
-                      className="h-16 w-[180px] max-w-[210px] mx-auto object-contain bg-white block"
+                      className="max-h-14 w-auto max-w-[180px] mx-auto object-contain bg-white block"
                     />
                     <p className="text-[10px] font-semibold text-slate-500 border-t border-slate-200 mt-1 pt-1">
                       {assinaturaCarregada
