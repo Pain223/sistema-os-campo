@@ -302,7 +302,6 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
           }
           await aguardarImagemPronta(imgEl);
 
-          // Cria um <canvas> temporário com as mesmas dimensões visuais para o html2canvas capturar com segurança
           const fonte = srcFinalAssinatura || origemAssinatura;
           if (fonte && imgEl.parentElement) {
             const tempCanvas = document.createElement('canvas');
