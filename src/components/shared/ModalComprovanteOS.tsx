@@ -71,7 +71,7 @@ function extrairCaminhoEvidenciasOS(url: string): string | null {
   return null;
 }
 
-async function aguardarImagemPronta(imgEl: HTMLImageElement | null, timeoutMs = 3000): Promise<void> {
+async function aguardarImagemPronta(imgEl: HTMLImageElement | null, timeoutMs = 2500): Promise<void> {
   if (!imgEl) return;
   if (imgEl.complete && imgEl.naturalWidth > 0) {
     if (typeof imgEl.decode === 'function') {
@@ -151,8 +151,7 @@ async function carregarImagemComoBase64Seguro(url: string): Promise<string | nul
     }
 
     return null;
-  } catch (err) {
-    console.error('Erro ao converter imagem para Base64:', err);
+  } catch {
     return null;
   }
 }
@@ -164,12 +163,11 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
 }) => {
   const areaImpressaoRef = useRef<HTMLDivElement>(null);
   const imgAssinaturaRef = useRef<HTMLImageElement>(null);
-  const canvasAssinaturaRef = useRef<HTMLCanvasElement>(null);
   const [gerandoPdf, setGerandoPdf] = useState(false);
 
   const origemAssinatura = obterOrigemAssinatura(os);
   const [assinaturaBase64, setAssinaturaBase64] = useState<string | null>(null);
-  const [erroAssinatura, setErroAssinatura] = useState(false);
+  const [assinaturaCarregada, setAssinaturaCarregada] = useState(false);
   const [fotosBase64, setFotosBase64] = useState<Record<string, string>>({});
 
   const codigoExibido = os.codigo_os || `OS-${String(os.numero_os).padStart(4, '0')}`;
@@ -179,40 +177,16 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
   const fotosDepois = (os.os_fotos || []).filter((f) => f.tipo === 'depois');
   const fotosOrdenadas = [...fotosAntes, ...fotosDepois];
 
-  const desenharNoCanvasAssinatura = (src: string) => {
-    const canvas = canvasAssinaturaRef.current;
-    if (!canvas || !src) return;
-    const img = new Image();
-    img.onload = () => {
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-      canvas.width = 320;
-      canvas.height = 120;
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-      const ratio = Math.min(canvas.width / (img.naturalWidth || 320), canvas.height / (img.naturalHeight || 120));
-      const w = (img.naturalWidth || 320) * ratio;
-      const h = (img.naturalHeight || 120) * ratio;
-      const x = (canvas.width - w) / 2;
-      const y = (canvas.height - h) / 2;
-      ctx.drawImage(img, x, y, w, h);
-    };
-    img.src = src;
-  };
-
   useEffect(() => {
     let ativo = true;
-    setErroAssinatura(false);
+    setAssinaturaCarregada(false);
     setAssinaturaBase64(null);
 
     const prepararImagens = async () => {
       if (origemAssinatura) {
-        desenharNoCanvasAssinatura(origemAssinatura);
         const b64Assinatura = await carregarImagemComoBase64Seguro(origemAssinatura);
         if (ativo && b64Assinatura) {
           setAssinaturaBase64(b64Assinatura);
-          desenharNoCanvasAssinatura(b64Assinatura);
         }
       }
 
@@ -319,12 +293,9 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
           }
         }
 
-        const alvo = srcFinalAssinatura || origemAssinatura;
-        desenharNoCanvasAssinatura(alvo);
-
         if (imgAssinaturaRef.current) {
-          if (alvo && imgAssinaturaRef.current.src !== alvo) {
-            imgAssinaturaRef.current.src = alvo;
+          if (srcFinalAssinatura && imgAssinaturaRef.current.src !== srcFinalAssinatura) {
+            imgAssinaturaRef.current.src = srcFinalAssinatura;
           }
           await aguardarImagemPronta(imgAssinaturaRef.current);
         }
@@ -365,7 +336,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
         margin: 6,
         filename: nomeArquivo,
         image: { type: 'jpeg' as const, quality: 0.88 },
-        html2canvas: { scale: 1.8, useCORS: true, allowTaint: true, logging: false },
+        html2canvas: { scale: 1.7, useCORS: true, allowTaint: true, logging: false },
         jsPDF: { unit: 'mm' as const, format: 'a4' as const, orientation: 'portrait' as const },
       };
 
@@ -661,34 +632,27 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
 
               <div className="text-center">
                 {srcAssinaturaExibicao ? (
-                  <div className="inline-block border border-slate-300 rounded-xl px-4 py-2 bg-white shadow-2xs min-w-[240px]">
+                  <div className="inline-block border border-slate-300 rounded-xl px-4 py-2 bg-white shadow-2xs">
                     <img
                       ref={imgAssinaturaRef}
                       src={srcAssinaturaExibicao}
                       alt="Assinatura do responsável"
                       loading="eager"
-                      onLoad={() => {
-                        setErroAssinatura(false);
-                        desenharNoCanvasAssinatura(imgAssinaturaRef.current?.src || srcAssinaturaExibicao);
-                      }}
+                      onLoad={() => setAssinaturaCarregada(true)}
                       onError={() => {
                         const el = imgAssinaturaRef.current;
                         if (el && assinaturaBase64 && el.src !== assinaturaBase64) {
                           el.src = assinaturaBase64;
                         } else {
-                          setErroAssinatura(true);
+                          setAssinaturaCarregada(false);
                         }
                       }}
-                      className={`h-24 w-[220px] mx-auto object-contain bg-white block ${
-                        erroAssinatura ? 'hidden' : ''
-                      }`}
-                    />
-                    <canvas
-                      ref={canvasAssinaturaRef}
-                      className={erroAssinatura ? 'h-24 w-[220px] mx-auto block bg-white' : 'hidden'}
+                      className="h-16 w-auto max-w-[210px] mx-auto object-contain bg-white block"
                     />
                     <p className="text-[10px] font-semibold text-slate-500 border-t border-slate-200 mt-1 pt-1">
-                      Assinatura Digital do Responsável
+                      {assinaturaCarregada
+                        ? 'Assinatura Digital do Responsável'
+                        : 'Assinatura Digital (carregando...)'}
                     </p>
                   </div>
                 ) : (
@@ -697,7 +661,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
               </div>
             </div>
 
-            {/* 2) Evidências Fotográficas embaixo, maiores, sem cortar e na ordem (Antes -> Depois) */}
+            {/* 2) Evidências Fotográficas embaixo, grandes, sem cortar e na ordem (Antes -> Depois) */}
             {fotosOrdenadas.length > 0 && (
               <div className="space-y-3 pt-1">
                 <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
@@ -718,7 +682,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
                           src={fotosBase64[foto.id] || foto.url_publica}
                           alt={`${ehAntes ? 'Antes' : 'Depois'} ${index + 1}`}
                           loading="eager"
-                          className="w-full max-h-[440px] sm:max-h-[540px] object-contain bg-slate-50 mx-auto block"
+                          className="w-full max-h-[620px] object-contain bg-slate-50 mx-auto block"
                         />
                         <span
                           className={`block py-1.5 text-[11px] font-extrabold uppercase border-t ${
