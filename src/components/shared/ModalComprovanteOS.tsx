@@ -55,7 +55,19 @@ function obterOrigemAssinatura(os: OrdemServicoComprovante): string | null {
   return limpa.length > 0 ? limpa : null;
 }
 
-async function aguardarImagemPronta(imgEl: HTMLImageElement | null, timeoutMs = 2200): Promise<void> {
+function extrairCaminhoEvidenciasOS(url: string): string | null {
+  const match = url.match(/\/storage\/v1\/object\/(?:public|sign|authenticated)\/evidencias-os\/([^?]+)/);
+  if (match && match[1]) {
+    return decodeURIComponent(match[1]);
+  }
+  const idxAssinaturas = url.indexOf('assinaturas/');
+  if (idxAssinaturas !== -1) {
+    return decodeURIComponent(url.slice(idxAssinaturas).split('?')[0]);
+  }
+  return null;
+}
+
+async function aguardarImagemPronta(imgEl: HTMLImageElement | null, timeoutMs = 2500): Promise<void> {
   if (!imgEl) return;
   if (imgEl.complete && imgEl.naturalWidth > 0) {
     if (typeof imgEl.decode === 'function') {
@@ -85,7 +97,6 @@ async function blobParaPngBase64ComFundoBranco(blob: Blob): Promise<string | nul
   try {
     return await new Promise<string>((resolve, reject) => {
       const img = new Image();
-      img.crossOrigin = 'anonymous';
       img.onload = () => {
         const canvas = document.createElement('canvas');
         canvas.width = img.naturalWidth || 480;
@@ -112,7 +123,6 @@ async function carregarImagemComoBase64Seguro(url: string): Promise<string | nul
   if (!url) return null;
   if (url.startsWith('data:image')) return url;
 
-  // Se vier em base64 puro sem prefixo data:image
   if (/^[A-Za-z0-9+/=]+$/.test(url.replace(/\s+/g, '')) && url.length > 100) {
     return `data:image/png;base64,${url.replace(/\s+/g, '')}`;
   }
@@ -120,16 +130,14 @@ async function carregarImagemComoBase64Seguro(url: string): Promise<string | nul
   try {
     let blob: Blob | null = null;
 
-    const regexBucket = /\/storage\/v1\/object\/(?:public|sign|authenticated)\/evidencias-os\/([^?]+)/;
-    const match = url.match(regexBucket);
-    if (match && match[1]) {
-      const caminho = decodeURIComponent(match[1]);
+    const caminho = extrairCaminhoEvidenciasOS(url);
+    if (caminho) {
       const { data } = await supabase.storage.from('evidencias-os').download(caminho);
       if (data) blob = data;
     }
 
     if (!blob) {
-      const resp = await fetch(url, { mode: 'cors', cache: 'no-store' });
+      const resp = await fetch(url, { cache: 'no-store' });
       if (resp.ok) blob = await resp.blob();
     }
 
@@ -184,7 +192,6 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
   const codigoExibido = os.codigo_os || `OS-${String(os.numero_os).padStart(4, '0')}`;
   const duracaoFormatada = calcularDuracao(os.inicio_em, os.fim_em);
 
-  // Mantém estritamente a ordem: primeiro todas as fotos "antes", depois todas as "depois"
   const fotosAntes = (os.os_fotos || []).filter((f) => f.tipo === 'antes');
   const fotosDepois = (os.os_fotos || []).filter((f) => f.tipo === 'depois');
   const fotosOrdenadas = [...fotosAntes, ...fotosDepois];
@@ -195,7 +202,9 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
     const prepararImagens = async () => {
       if (origemAssinatura) {
         const b64Assinatura = await carregarImagemComoBase64Seguro(origemAssinatura);
-        if (ativo) setAssinaturaBase64(b64Assinatura || origemAssinatura);
+        if (ativo && b64Assinatura) {
+          setAssinaturaBase64(b64Assinatura);
+        }
       } else if (ativo) {
         setAssinaturaBase64(null);
       }
@@ -205,7 +214,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
         await Promise.all(
           os.os_fotos.map(async (f) => {
             const b64 = await carregarImagemComoBase64Seguro(f.url_publica);
-            mapa[f.id] = b64 || f.url_publica;
+            if (b64) mapa[f.id] = b64;
           })
         );
         if (ativo) setFotosBase64(mapa);
@@ -302,32 +311,10 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
         }
 
         if (imgAssinaturaRef.current) {
-          if (srcFinalAssinatura) {
+          if (srcFinalAssinatura && imgAssinaturaRef.current.src !== srcFinalAssinatura) {
             imgAssinaturaRef.current.src = srcFinalAssinatura;
           }
           await aguardarImagemPronta(imgAssinaturaRef.current);
-
-          if (
-            (!srcFinalAssinatura || !srcFinalAssinatura.startsWith('data:')) &&
-            imgAssinaturaRef.current.complete
-          ) {
-            try {
-              const c = document.createElement('canvas');
-              c.width = imgAssinaturaRef.current.naturalWidth || 420;
-              c.height = imgAssinaturaRef.current.naturalHeight || 160;
-              const ctx = c.getContext('2d');
-              if (ctx) {
-                ctx.fillStyle = '#ffffff';
-                ctx.fillRect(0, 0, c.width, c.height);
-                ctx.drawImage(imgAssinaturaRef.current, 0, 0, c.width, c.height);
-                const capturado = c.toDataURL('image/png');
-                imgAssinaturaRef.current.src = capturado;
-                setAssinaturaBase64(capturado);
-              }
-            } catch {
-              // ignora se bloqueado por CORS
-            }
-          }
         }
       }
 
@@ -667,8 +654,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
                       ref={imgAssinaturaRef}
                       src={assinaturaBase64 || origemAssinatura}
                       alt="Assinatura do responsável"
-                      crossOrigin="anonymous"
-                      className="h-20 w-auto max-w-[240px] mx-auto object-contain"
+                      className="h-20 w-auto max-w-[240px] mx-auto object-contain bg-white"
                     />
                     <p className="text-[10px] font-semibold text-slate-500 border-t border-slate-200 mt-1 pt-1">
                       Assinatura Digital do Responsável
@@ -700,7 +686,6 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
                         <img
                           src={fotosBase64[foto.id] || foto.url_publica}
                           alt={`${ehAntes ? 'Antes' : 'Depois'} ${index + 1}`}
-                          crossOrigin="anonymous"
                           loading="eager"
                           className="w-full max-h-[440px] sm:max-h-[540px] object-contain bg-slate-50 mx-auto block"
                         />
