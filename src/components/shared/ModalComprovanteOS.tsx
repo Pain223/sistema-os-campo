@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   X,
   FileDown,
@@ -13,12 +13,12 @@ import {
   UserCheck,
   Share2,
   Eye,
+  Wrench,
 } from 'lucide-react';
 // @ts-ignore
 import html2pdf from 'html2pdf.js';
 import { OrdemServico, OSFoto, Loja } from '../../types/database';
 import { SERVICO_LABELS, formatarDataHora, calcularDuracao } from '../../lib/utils';
-import { supabase } from '../../lib/supabase';
 
 type LojaComExtras = Loja & {
   cnpj_cpf?: string | null;
@@ -40,132 +40,21 @@ interface ModalComprovanteOSProps {
   somenteVisualizacao?: boolean;
 }
 
-async function aguardarImagemPronta(imgEl: HTMLImageElement | null, timeoutMs = 1500): Promise<void> {
-  if (!imgEl) return;
-  if (imgEl.complete && imgEl.naturalWidth > 0) {
-    if (typeof imgEl.decode === 'function') {
-      try {
-        await imgEl.decode();
-        return;
-      } catch {
-        // segue com fallback
-      }
-    }
-    return;
-  }
-
-  await new Promise<void>((resolve) => {
-    const timer = window.setTimeout(() => resolve(), timeoutMs);
-    const limparEResolver = () => {
-      window.clearTimeout(timer);
-      resolve();
-    };
-    imgEl.addEventListener('load', limparEResolver, { once: true });
-    imgEl.addEventListener('error', limparEResolver, { once: true });
-  });
-}
-
-async function carregarImagemComoBase64Seguro(url: string): Promise<string | null> {
-  if (!url) return null;
-  if (url.startsWith('data:')) return url;
-
-  try {
-    let blob: Blob | null = null;
-
-    // 1. Extrai caminho relativo do bucket evidencias-os (funciona com URL pública ou autenticada)
-    const regexBucket = /\/storage\/v1\/object\/(?:public|sign|authenticated)\/evidencias-os\/([^?]+)/;
-    const match = url.match(regexBucket);
-    if (match && match[1]) {
-      const caminho = decodeURIComponent(match[1]);
-      const { data } = await supabase.storage.from('evidencias-os').download(caminho);
-      if (data) blob = data;
-    }
-
-    // 2. Fallback via fetch direto
-    if (!blob) {
-      const resp = await fetch(url, { mode: 'cors', cache: 'no-store' });
-      if (resp.ok) blob = await resp.blob();
-    }
-
-    if (!blob) return null;
-
-    // 3. Converte em PNG Base64 com fundo branco sólido
-    const objectUrl = URL.createObjectURL(blob);
-    try {
-      return await new Promise<string>((resolve, reject) => {
-        const img = new Image();
-        img.crossOrigin = 'anonymous';
-        img.onload = () => {
-          const canvas = document.createElement('canvas');
-          canvas.width = img.naturalWidth || 400;
-          canvas.height = img.naturalHeight || 160;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) {
-            reject(new Error('Sem contexto 2D'));
-            return;
-          }
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(0, 0, canvas.width, canvas.height);
-          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          resolve(canvas.toDataURL('image/png'));
-        };
-        img.onerror = () => reject(new Error('Falha ao decodificar imagem'));
-        img.src = objectUrl;
-      });
-    } finally {
-      URL.revokeObjectURL(objectUrl);
-    }
-  } catch (err) {
-    console.error('Erro ao converter imagem para Base64:', err);
-    return null;
-  }
-}
-
 export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
   os,
   onClose,
   somenteVisualizacao = false,
 }) => {
   const areaImpressaoRef = useRef<HTMLDivElement>(null);
-  const imgAssinaturaRef = useRef<HTMLImageElement>(null);
   const [gerandoPdf, setGerandoPdf] = useState(false);
-
-  const [assinaturaBase64, setAssinaturaBase64] = useState<string | null>(null);
-  const [fotosBase64, setFotosBase64] = useState<Record<string, string>>({});
 
   const codigoExibido = os.codigo_os || `OS-${String(os.numero_os).padStart(4, '0')}`;
   const duracaoFormatada = calcularDuracao(os.inicio_em, os.fim_em);
+
+  // Mantém estritamente a ordem: primeiro todas as fotos "antes", depois todas as "depois"
   const fotosAntes = (os.os_fotos || []).filter((f) => f.tipo === 'antes');
   const fotosDepois = (os.os_fotos || []).filter((f) => f.tipo === 'depois');
-
-  useEffect(() => {
-    let ativo = true;
-
-    const prepararImagens = async () => {
-      if (os.assinatura_url) {
-        const b64Assinatura = await carregarImagemComoBase64Seguro(os.assinatura_url);
-        if (ativo) setAssinaturaBase64(b64Assinatura || os.assinatura_url);
-      } else {
-        setAssinaturaBase64(null);
-      }
-
-      if (os.os_fotos && os.os_fotos.length > 0) {
-        const mapa: Record<string, string> = {};
-        await Promise.all(
-          os.os_fotos.map(async (f) => {
-            const b64 = await carregarImagemComoBase64Seguro(f.url_publica);
-            mapa[f.id] = b64 || f.url_publica;
-          })
-        );
-        if (ativo) setFotosBase64(mapa);
-      }
-    };
-
-    prepararImagens();
-    return () => {
-      ativo = false;
-    };
-  }, [os.assinatura_url, os.os_fotos]);
+  const fotosOrdenadas = [...fotosAntes, ...fotosDepois];
 
   const montarMensagemWhatsApp = () => {
     const linhas: string[] = [
@@ -239,76 +128,16 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
     setGerandoPdf(true);
 
     try {
-      let srcFinalAssinatura = assinaturaBase64;
-
-      if (os.assinatura_url && (!srcFinalAssinatura || !srcFinalAssinatura.startsWith('data:'))) {
-        const b64 = await carregarImagemComoBase64Seguro(os.assinatura_url);
-        if (b64) {
-          srcFinalAssinatura = b64;
-          setAssinaturaBase64(b64);
-        } else if (imgAssinaturaRef.current && imgAssinaturaRef.current.complete) {
-          try {
-            const c = document.createElement('canvas');
-            c.width = imgAssinaturaRef.current.naturalWidth || 300;
-            c.height = imgAssinaturaRef.current.naturalHeight || 120;
-            const ctx = c.getContext('2d');
-            if (ctx) {
-              ctx.fillStyle = '#ffffff';
-              ctx.fillRect(0, 0, c.width, c.height);
-              ctx.drawImage(imgAssinaturaRef.current, 0, 0, c.width, c.height);
-              const capturado = c.toDataURL('image/png');
-              srcFinalAssinatura = capturado;
-              setAssinaturaBase64(capturado);
-            }
-          } catch {
-            // ignora se tainted
-          }
-        }
-      }
-
-      if (os.os_fotos && os.os_fotos.length > 0) {
-        const mapaAtualizado: Record<string, string> = { ...fotosBase64 };
-        let alterouFoto = false;
-        await Promise.all(
-          os.os_fotos.map(async (f) => {
-            if (!mapaAtualizado[f.id] || !mapaAtualizado[f.id].startsWith('data:')) {
-              const b64 = await carregarImagemComoBase64Seguro(f.url_publica);
-              if (b64) {
-                mapaAtualizado[f.id] = b64;
-                alterouFoto = true;
-              }
-            }
-          })
-        );
-        if (alterouFoto) {
-          setFotosBase64(mapaAtualizado);
-        }
-      }
-
-      if (os.assinatura_url && imgAssinaturaRef.current) {
-        if (srcFinalAssinatura && imgAssinaturaRef.current.src !== srcFinalAssinatura) {
-          imgAssinaturaRef.current.src = srcFinalAssinatura;
-        }
-        await aguardarImagemPronta(imgAssinaturaRef.current);
-      }
-
-      if (areaImpressaoRef.current) {
-        const imgs = Array.from(areaImpressaoRef.current.querySelectorAll('img'));
-        await Promise.all(imgs.map((el) => aguardarImagemPronta(el)));
-        await new Promise<void>((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
-        );
-      }
-
       const nomeArquivo = `${codigoExibido}_${(os.lojas?.nome || 'Cliente')
         .replace(/[^a-zA-Z0-9_-]/g, '_')
         .slice(0, 30)}.pdf`;
 
+      // Menor peso possível mantendo boa legibilidade visual no PDF
       const opcoes = {
         margin: 8,
         filename: nomeArquivo,
-        image: { type: 'jpeg' as const, quality: 0.98 },
-        html2canvas: { scale: 2, useCORS: true, allowTaint: true, logging: false },
+        image: { type: 'jpeg' as const, quality: 0.65 },
+        html2canvas: { scale: 1.25, useCORS: true, allowTaint: true, logging: false },
         jsPDF: { unit: 'mm' as const, format: 'a4' as const, orientation: 'portrait' as const },
       };
 
@@ -347,9 +176,9 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
 
   return (
     <div className="fixed inset-0 z-50 bg-slate-900/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
-      <div className="bg-white rounded-2xl max-w-3xl w-full max-h-[92vh] flex flex-col shadow-2xl overflow-hidden">
+      <div className="bg-white rounded-2xl max-w-3xl w-full max-h-[92vh] flex flex-col shadow-2xl overflow-hidden border border-slate-200">
         {/* Barra superior de ações */}
-        <div className="bg-slate-900 text-white px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div className="bg-slate-900 text-white px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 shrink-0 border-b border-slate-800">
           <div>
             <span className="text-[11px] uppercase tracking-wider text-blue-400 font-bold">
               {somenteVisualizacao
@@ -391,7 +220,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
                   onClick={() => handlePdfOuCompartilharArquivo(false)}
                   disabled={gerandoPdf}
                   title="Baixar arquivo PDF"
-                  className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 disabled:opacity-60 text-white text-xs font-bold transition"
+                  className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 disabled:opacity-60 text-white text-xs font-bold transition"
                 >
                   <FileDown className="w-4 h-4" />
                   <span className="hidden sm:inline">Baixar PDF</span>
@@ -411,23 +240,29 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
         </div>
 
         {/* Documento formatado */}
-        <div className="overflow-y-auto flex-1 bg-white">
-          <div ref={areaImpressaoRef} className="p-6 space-y-5 text-slate-800 bg-white">
-            {/* Cabeçalho da OS */}
-            <div className="border-b-2 border-slate-900 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div>
-                <h1 className="text-xl font-black tracking-tight text-slate-900">
+        <div className="overflow-y-auto flex-1 bg-slate-100/60 p-2 sm:p-4">
+          <div
+            ref={areaImpressaoRef}
+            className="p-5 sm:p-6 space-y-5 text-slate-800 bg-white rounded-xl border border-slate-200 shadow-sm"
+          >
+            {/* Cabeçalho executivo da OS */}
+            <div className="rounded-xl bg-slate-900 text-white p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b-4 border-blue-600">
+              <div className="space-y-1">
+                <div className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-widest text-blue-400">
+                  <Wrench className="w-3.5 h-3.5" /> Sistema OS Campo
+                </div>
+                <h1 className="text-xl font-black tracking-tight text-white">
                   ORDEM DE SERVIÇO
                 </h1>
-                <p className="text-xs text-slate-500">
+                <p className="text-xs text-slate-300">
                   Relatório Técnico de Atendimento em Campo
                 </p>
               </div>
               <div className="sm:text-right">
-                <span className="inline-block px-3 py-1 rounded-lg bg-slate-900 text-white font-black text-sm">
+                <span className="inline-block px-3.5 py-1.5 rounded-lg bg-blue-600 text-white font-black text-sm tracking-wide shadow-sm">
                   {codigoExibido}
                 </span>
-                <p className="text-xs text-slate-500 mt-1">
+                <p className="text-[11px] text-slate-300 mt-1.5">
                   Emissão: {formatarDataHora(os.criado_em)}
                 </p>
               </div>
@@ -436,53 +271,65 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
             {/* Dados do Cliente e Atendimento */}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-50 p-4 rounded-xl border border-slate-200 text-xs">
               <div className="space-y-1">
-                <p className="font-extrabold uppercase text-slate-500 flex items-center gap-1">
+                <p className="font-extrabold uppercase tracking-wider text-blue-700 flex items-center gap-1.5 pb-0.5 border-b border-slate-200">
                   <Building2 className="w-3.5 h-3.5 text-blue-600" /> Dados do Cliente
                 </p>
-                <p className="font-bold text-sm text-slate-900">{os.lojas?.nome}</p>
+                <p className="font-extrabold text-sm text-slate-900 pt-1">{os.lojas?.nome}</p>
                 {os.lojas?.cnpj_cpf && (
-                  <p className="text-slate-600">CNPJ/CPF: {os.lojas.cnpj_cpf}</p>
+                  <p className="text-slate-600">
+                    <strong className="text-slate-700">CNPJ/CPF:</strong> {os.lojas.cnpj_cpf}
+                  </p>
                 )}
                 <p className="text-slate-600">{os.lojas?.endereco}</p>
-                {os.lojas?.telefone && <p className="text-slate-600">Tel.: {os.lojas.telefone}</p>}
+                {os.lojas?.telefone && (
+                  <p className="text-slate-600">
+                    <strong className="text-slate-700">Tel.:</strong> {os.lojas.telefone}
+                  </p>
+                )}
               </div>
 
               <div className="space-y-1">
-                <p className="font-extrabold uppercase text-slate-500">Detalhes Técnicos</p>
-                <p>
-                  <strong>Técnico:</strong> {os.perfis?.nome || 'Não informado'}
+                <p className="font-extrabold uppercase tracking-wider text-blue-700 pb-0.5 border-b border-slate-200">
+                  Detalhes Técnicos
+                </p>
+                <p className="pt-1">
+                  <strong className="text-slate-700">Técnico:</strong>{' '}
+                  {os.perfis?.nome || 'Não informado'}
                 </p>
                 <p>
-                  <strong>Tipo de Serviço:</strong> {SERVICO_LABELS[os.tipo_servico].label}
+                  <strong className="text-slate-700">Tipo de Serviço:</strong>{' '}
+                  <span className="font-bold text-blue-800">
+                    {SERVICO_LABELS[os.tipo_servico].label}
+                  </span>
                 </p>
                 {os.loja_setores?.nome && (
                   <p>
-                    <strong>Setor:</strong> {os.loja_setores.nome}
+                    <strong className="text-slate-700">Setor:</strong> {os.loja_setores.nome}
                   </p>
                 )}
                 {os.loja_aparelhos?.nome && (
                   <p>
-                    <strong>Equipamento:</strong> ({os.loja_aparelhos.quantidade || 1}x){' '}
-                    {os.loja_aparelhos.nome}
+                    <strong className="text-slate-700">Equipamento:</strong> (
+                    {os.loja_aparelhos.quantidade || 1}x) {os.loja_aparelhos.nome}
                     {os.loja_aparelhos.marca_modelo ? ` — ${os.loja_aparelhos.marca_modelo}` : ''}
                   </p>
                 )}
                 <p>
-                  <strong>Início:</strong> {formatarDataHora(os.inicio_em)} •{' '}
-                  <strong>Duração:</strong> {duracaoFormatada}
+                  <strong className="text-slate-700">Início:</strong> {formatarDataHora(os.inicio_em)}{' '}
+                  • <strong className="text-slate-700">Duração:</strong> {duracaoFormatada}
                 </p>
               </div>
             </div>
 
             {/* Status */}
             <div
-              className={`p-3 rounded-xl border text-xs flex items-center justify-between ${
+              className={`px-4 py-3 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ${
                 os.status === 'concluido'
                   ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
                   : 'bg-red-50 border-red-200 text-red-900'
               }`}
             >
-              <span className="font-extrabold flex items-center gap-1.5">
+              <span className="font-extrabold tracking-wide flex items-center gap-1.5">
                 {os.status === 'concluido' ? (
                   <>
                     <CheckCircle2 className="w-4 h-4 text-emerald-600" /> STATUS: CONCLUÍDO
@@ -494,21 +341,26 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
                 )}
               </span>
               {os.status === 'pendente' && os.motivo_pendencia && (
-                <span>Motivo: {os.motivo_pendencia}</span>
+                <span className="font-semibold">Motivo: {os.motivo_pendencia}</span>
               )}
             </div>
 
             {/* Checklist */}
             {Array.isArray(os.checklist_itens) && os.checklist_itens.length > 0 && (
               <div className="space-y-2">
-                <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-600">
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                  <span className="w-1.5 h-4 rounded-full bg-blue-600 inline-block" />
                   Checklist de Verificação
                 </h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
                   {os.checklist_itens.map((item, idx) => (
                     <div
                       key={idx}
-                      className="flex items-center gap-2 p-2 rounded-lg border border-slate-200 text-xs"
+                      className={`flex items-center gap-2 p-2.5 rounded-lg border text-xs ${
+                        item.concluido
+                          ? 'bg-emerald-50/40 border-emerald-200/80 text-slate-800'
+                          : 'bg-slate-50 border-slate-200 text-slate-600'
+                      }`}
                     >
                       {item.concluido ? (
                         <CheckSquare className="w-4 h-4 text-emerald-600 shrink-0" />
@@ -524,10 +376,11 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
 
             {/* Relatório Técnico */}
             <div className="space-y-1.5">
-              <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-600">
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                <span className="w-1.5 h-4 rounded-full bg-blue-600 inline-block" />
                 Relatório Técnico Descritivo
               </h3>
-              <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs leading-relaxed whitespace-pre-wrap">
+              <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-xs leading-relaxed whitespace-pre-wrap text-slate-800">
                 {os.relatorio_texto}
               </div>
             </div>
@@ -535,42 +388,18 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
             {/* Peças Utilizadas */}
             {Array.isArray(os.pecas_usadas) && os.pecas_usadas.length > 0 && (
               <div className="space-y-1.5">
-                <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-600 flex items-center gap-1">
-                  <Package className="w-3.5 h-3.5 text-amber-600" /> Peças e Materiais Utilizados
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                  <Package className="w-3.5 h-3.5 text-blue-600" /> Peças e Materiais Utilizados
                 </h3>
-                <div className="border rounded-xl overflow-hidden text-xs">
+                <div className="border border-slate-200 rounded-xl overflow-hidden text-xs">
                   {os.pecas_usadas.map((p, idx) => (
                     <div
                       key={idx}
-                      className="flex items-center justify-between px-3.5 py-2 border-b last:border-b-0 bg-white"
+                      className="flex items-center justify-between px-3.5 py-2 border-b border-slate-100 last:border-b-0 bg-white even:bg-slate-50/60"
                     >
-                      <span className="font-medium">{p.nome}</span>
-                      <span className="font-extrabold">Qtd: {p.quantidade}</span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Evidências Fotográficas */}
-            {(fotosAntes.length > 0 || fotosDepois.length > 0) && (
-              <div className="space-y-2">
-                <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-600 flex items-center gap-1">
-                  <Camera className="w-3.5 h-3.5 text-purple-600" /> Registro Fotográfico
-                </h3>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                  {[...fotosAntes, ...fotosDepois].map((foto) => (
-                    <div
-                      key={foto.id}
-                      className="border rounded-xl overflow-hidden bg-slate-50 text-center"
-                    >
-                      <img
-                        src={fotosBase64[foto.id] || foto.url_publica}
-                        alt={foto.tipo}
-                        className="w-full h-32 object-cover"
-                      />
-                      <span className="block py-1 text-[10px] font-extrabold uppercase text-slate-600">
-                        {foto.tipo === 'antes' ? 'Antes do Serviço' : 'Depois do Serviço'}
+                      <span className="font-medium text-slate-800">{p.nome}</span>
+                      <span className="font-extrabold text-blue-800 bg-blue-50 px-2 py-0.5 rounded">
+                        Qtd: {p.quantidade}
                       </span>
                     </div>
                   ))}
@@ -578,30 +407,69 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
               </div>
             )}
 
+            {/* Evidências Fotográficas em ordem (Antes -> Depois) e tamanho compacto */}
+            {fotosOrdenadas.length > 0 && (
+              <div className="space-y-2">
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                  <Camera className="w-3.5 h-3.5 text-blue-600" /> Registro Fotográfico
+                </h3>
+                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                  {fotosOrdenadas.map((foto, index) => {
+                    const ehAntes = foto.tipo === 'antes';
+                    return (
+                      <div
+                        key={foto.id}
+                        className={`border rounded-xl overflow-hidden bg-slate-50 text-center ${
+                          ehAntes ? 'border-slate-200' : 'border-emerald-200/80'
+                        }`}
+                      >
+                        <img
+                          src={foto.url_publica}
+                          alt={`${ehAntes ? 'Antes' : 'Depois'} ${index + 1}`}
+                          crossOrigin="anonymous"
+                          loading="eager"
+                          className="w-full h-24 object-cover"
+                        />
+                        <span
+                          className={`block py-1 text-[10px] font-extrabold uppercase border-t ${
+                            ehAntes
+                              ? 'bg-slate-100 text-slate-600 border-slate-200'
+                              : 'bg-emerald-50 text-emerald-800 border-emerald-200/80'
+                          }`}
+                        >
+                          {ehAntes ? 'Antes do Serviço' : 'Depois do Serviço'}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {/* Assinatura e Validação */}
-            <div className="pt-3 border-t border-slate-300 grid grid-cols-1 sm:grid-cols-2 gap-4 items-center text-xs">
+            <div className="pt-4 border-t-2 border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-4 items-center text-xs bg-slate-50/70 p-4 rounded-xl">
               <div className="space-y-1">
-                <p className="font-extrabold uppercase text-slate-500 flex items-center gap-1">
-                  <UserCheck className="w-3.5 h-3.5 text-emerald-600" /> Validação do Cliente
+                <p className="font-extrabold uppercase tracking-wider text-blue-700 flex items-center gap-1.5">
+                  <UserCheck className="w-4 h-4 text-emerald-600" /> Validação do Cliente
+                </p>
+                <p className="pt-0.5">
+                  <strong className="text-slate-700">Recebido por:</strong> {os.assinante_nome}
                 </p>
                 <p>
-                  <strong>Recebido por:</strong> {os.assinante_nome}
-                </p>
-                <p>
-                  <strong>Cargo / Documento:</strong> {os.assinante_doc}
+                  <strong className="text-slate-700">Cargo / Documento:</strong> {os.assinante_doc}
                 </p>
               </div>
 
               <div className="text-center">
                 {os.assinatura_url ? (
-                  <div className="inline-block border border-slate-300 rounded-xl p-2 bg-white">
+                  <div className="inline-block border border-slate-300 rounded-xl px-4 py-2 bg-white shadow-2xs min-w-[190px]">
                     <img
-                      ref={imgAssinaturaRef}
-                      src={assinaturaBase64 || os.assinatura_url}
+                      src={os.assinatura_url}
                       alt="Assinatura do responsável"
+                      crossOrigin="anonymous"
                       className="h-16 mx-auto object-contain"
                     />
-                    <p className="text-[10px] text-slate-500 border-t border-slate-300 mt-1 pt-1">
+                    <p className="text-[10px] font-semibold text-slate-500 border-t border-slate-200 mt-1 pt-1">
                       Assinatura Digital do Responsável
                     </p>
                   </div>
