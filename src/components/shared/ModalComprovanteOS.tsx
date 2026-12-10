@@ -150,49 +150,9 @@ async function carregarImagemComoBase64Seguro(url: string): Promise<string | nul
       if (b64) return b64;
     }
 
-    return await new Promise<string | null>((resolve) => {
-      const img = new Image();
-      img.crossOrigin = 'anonymous';
-      img.onload = () => {
-        try {
-          const canvas = document.createElement('canvas');
-          canvas.width = img.naturalWidth || 480;
-          canvas.height = img.naturalHeight || 180;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) {
-            resolve(null);
-            return;
-          }
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(0, 0, canvas.width, canvas.height);
-          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          resolve(canvas.toDataURL('image/png'));
-        } catch {
-          resolve(null);
-        }
-      };
-      img.onerror = () => resolve(null);
-      img.src = url;
-    });
+    return null;
   } catch (err) {
     console.error('Erro ao converter imagem para Base64:', err);
-    return null;
-  }
-}
-
-function capturarElementoImgParaBase64Branco(imgEl: HTMLImageElement | null): string | null {
-  if (!imgEl || !imgEl.complete || imgEl.naturalWidth === 0) return null;
-  try {
-    const canvas = document.createElement('canvas');
-    canvas.width = imgEl.naturalWidth;
-    canvas.height = imgEl.naturalHeight;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(imgEl, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL('image/png');
-  } catch {
     return null;
   }
 }
@@ -204,6 +164,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
 }) => {
   const areaImpressaoRef = useRef<HTMLDivElement>(null);
   const imgAssinaturaRef = useRef<HTMLImageElement>(null);
+  const canvasAssinaturaRef = useRef<HTMLCanvasElement>(null);
   const [gerandoPdf, setGerandoPdf] = useState(false);
 
   const origemAssinatura = obterOrigemAssinatura(os);
@@ -218,6 +179,28 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
   const fotosDepois = (os.os_fotos || []).filter((f) => f.tipo === 'depois');
   const fotosOrdenadas = [...fotosAntes, ...fotosDepois];
 
+  const desenharNoCanvasAssinatura = (src: string) => {
+    const canvas = canvasAssinaturaRef.current;
+    if (!canvas || !src) return;
+    const img = new Image();
+    img.onload = () => {
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      canvas.width = 320;
+      canvas.height = 120;
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      const ratio = Math.min(canvas.width / (img.naturalWidth || 320), canvas.height / (img.naturalHeight || 120));
+      const w = (img.naturalWidth || 320) * ratio;
+      const h = (img.naturalHeight || 120) * ratio;
+      const x = (canvas.width - w) / 2;
+      const y = (canvas.height - h) / 2;
+      ctx.drawImage(img, x, y, w, h);
+    };
+    img.src = src;
+  };
+
   useEffect(() => {
     let ativo = true;
     setErroAssinatura(false);
@@ -225,9 +208,11 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
 
     const prepararImagens = async () => {
       if (origemAssinatura) {
+        desenharNoCanvasAssinatura(origemAssinatura);
         const b64Assinatura = await carregarImagemComoBase64Seguro(origemAssinatura);
         if (ativo && b64Assinatura) {
           setAssinaturaBase64(b64Assinatura);
+          desenharNoCanvasAssinatura(b64Assinatura);
         }
       }
 
@@ -334,20 +319,14 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
           }
         }
 
+        const alvo = srcFinalAssinatura || origemAssinatura;
+        desenharNoCanvasAssinatura(alvo);
+
         if (imgAssinaturaRef.current) {
-          if (srcFinalAssinatura && imgAssinaturaRef.current.src !== srcFinalAssinatura) {
-            imgAssinaturaRef.current.src = srcFinalAssinatura;
+          if (alvo && imgAssinaturaRef.current.src !== alvo) {
+            imgAssinaturaRef.current.src = alvo;
           }
           await aguardarImagemPronta(imgAssinaturaRef.current);
-
-          if (!srcFinalAssinatura || !srcFinalAssinatura.startsWith('data:')) {
-            const capturado = capturarElementoImgParaBase64Branco(imgAssinaturaRef.current);
-            if (capturado) {
-              imgAssinaturaRef.current.src = capturado;
-              setAssinaturaBase64(capturado);
-              await aguardarImagemPronta(imgAssinaturaRef.current);
-            }
-          }
         }
       }
 
@@ -681,14 +660,17 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
               </div>
 
               <div className="text-center">
-                {srcAssinaturaExibicao && !erroAssinatura ? (
+                {srcAssinaturaExibicao ? (
                   <div className="inline-block border border-slate-300 rounded-xl px-4 py-2 bg-white shadow-2xs min-w-[240px]">
                     <img
                       ref={imgAssinaturaRef}
                       src={srcAssinaturaExibicao}
                       alt="Assinatura do responsável"
                       loading="eager"
-                      onLoad={() => setErroAssinatura(false)}
+                      onLoad={() => {
+                        setErroAssinatura(false);
+                        desenharNoCanvasAssinatura(imgAssinaturaRef.current?.src || srcAssinaturaExibicao);
+                      }}
                       onError={() => {
                         const el = imgAssinaturaRef.current;
                         if (el && assinaturaBase64 && el.src !== assinaturaBase64) {
@@ -697,7 +679,13 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
                           setErroAssinatura(true);
                         }
                       }}
-                      className="h-24 w-[220px] mx-auto object-contain bg-white block"
+                      className={`h-24 w-[220px] mx-auto object-contain bg-white block ${
+                        erroAssinatura ? 'hidden' : ''
+                      }`}
+                    />
+                    <canvas
+                      ref={canvasAssinaturaRef}
+                      className={erroAssinatura ? 'h-24 w-[220px] mx-auto block bg-white' : 'hidden'}
                     />
                     <p className="text-[10px] font-semibold text-slate-500 border-t border-slate-200 mt-1 pt-1">
                       Assinatura Digital do Responsável
