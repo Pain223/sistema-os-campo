@@ -71,7 +71,7 @@ function extrairCaminhoEvidenciasOS(url: string): string | null {
   return null;
 }
 
-async function aguardarImagemPronta(imgEl: HTMLImageElement | null, timeoutMs = 3000): Promise<void> {
+async function aguardarImagemPronta(imgEl: HTMLImageElement | null, timeoutMs = 3500): Promise<void> {
   if (!imgEl) return;
   if (imgEl.complete && imgEl.naturalWidth > 0) {
     if (typeof imgEl.decode === 'function') {
@@ -96,7 +96,7 @@ async function aguardarImagemPronta(imgEl: HTMLImageElement | null, timeoutMs = 
   });
 }
 
-function transformarPixelsEmTracoPretoTransparente(
+function converterCanvasParaTracoPretoTransparente(
   canvas: HTMLCanvasElement,
   ctx: CanvasRenderingContext2D,
   w: number,
@@ -111,22 +111,20 @@ function transformarPixelsEmTracoPretoTransparente(
     const b = data[i + 2];
     const a = data[i + 3];
 
-    // Luminância e transparência: pixels claros/brancos ou transparentes viram transparentes;
-    // traços escuros ou com alpha viram preto sólido (#000000) com alpha firme.
     const luminancia = 0.299 * r + 0.587 * g + 0.114 * b;
     const escuro = 255 - luminancia;
 
-    if (a < 15 || (escuro < 20 && a < 120)) {
+    if (a < 15 || (escuro < 18 && a < 110)) {
       data[i] = 0;
       data[i + 1] = 0;
       data[i + 2] = 0;
       data[i + 3] = 0;
     } else {
-      const intensidade = Math.min(255, Math.max(a, escuro * 2.4));
+      const intensidade = Math.min(255, Math.max(a, escuro * 2.6));
       data[i] = 0;
       data[i + 1] = 0;
       data[i + 2] = 0;
-      data[i + 3] = intensidade > 45 ? 255 : Math.round(intensidade);
+      data[i + 3] = intensidade > 40 ? 255 : Math.round(intensidade);
     }
   }
 
@@ -134,14 +132,14 @@ function transformarPixelsEmTracoPretoTransparente(
   return canvas.toDataURL('image/png');
 }
 
-async function blobParaAssinaturaPretaTransparente(
-  blob: Blob
-): Promise<{ dataUrl: string; width: number; height: number } | null> {
-  const objectUrl = URL.createObjectURL(blob);
-  try {
-    return await new Promise<{ dataUrl: string; width: number; height: number }>((resolve, reject) => {
-      const img = new Image();
-      img.onload = () => {
+async function imgElementoParaTracoPreto(src: string, usarCors: boolean): Promise<string | null> {
+  return await new Promise<string | null>((resolve) => {
+    const img = new Image();
+    if (usarCors && !src.startsWith('data:')) {
+      img.crossOrigin = 'anonymous';
+    }
+    img.onload = () => {
+      try {
         const w = img.naturalWidth || 480;
         const h = img.naturalHeight || 180;
         const canvas = document.createElement('canvas');
@@ -149,102 +147,64 @@ async function blobParaAssinaturaPretaTransparente(
         canvas.height = h;
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          reject(new Error('Sem contexto 2D'));
+          resolve(null);
           return;
         }
         ctx.clearRect(0, 0, w, h);
         ctx.drawImage(img, 0, 0, w, h);
-        const dataUrl = transformarPixelsEmTracoPretoTransparente(canvas, ctx, w, h);
-        resolve({ dataUrl, width: w, height: h });
-      };
-      img.onerror = () => reject(new Error('Falha ao decodificar assinatura'));
-      img.src = objectUrl;
-    });
-  } finally {
-    URL.revokeObjectURL(objectUrl);
-  }
+        resolve(converterCanvasParaTracoPretoTransparente(canvas, ctx, w, h));
+      } catch {
+        resolve(null);
+      }
+    };
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
 }
 
-async function carregarAssinaturaPretaTransparente(
-  url: string
-): Promise<{ dataUrl: string; width: number; height: number } | null> {
+async function carregarAssinaturaPretaTransparente(url: string): Promise<string | null> {
   if (!url) return null;
 
   if (url.startsWith('data:image')) {
-    return await new Promise((resolve) => {
-      const img = new Image();
-      img.onload = () => {
-        const w = img.naturalWidth || 480;
-        const h = img.naturalHeight || 180;
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.clearRect(0, 0, w, h);
-          ctx.drawImage(img, 0, 0, w, h);
-          const dataUrl = transformarPixelsEmTracoPretoTransparente(canvas, ctx, w, h);
-          resolve({ dataUrl, width: w, height: h });
-        } else {
-          resolve({ dataUrl: url, width: w, height: h });
-        }
-      };
-      img.onerror = () => resolve({ dataUrl: url, width: 480, height: 180 });
-      img.src = url;
-    });
+    return (await imgElementoParaTracoPreto(url, false)) || url;
   }
 
   if (/^[A-Za-z0-9+/=]+$/.test(url.replace(/\s+/g, '')) && url.length > 100) {
-    return carregarAssinaturaPretaTransparente(`data:image/png;base64,${url.replace(/\s+/g, '')}`);
+    const dataUrl = `data:image/png;base64,${url.replace(/\s+/g, '')}`;
+    return (await imgElementoParaTracoPreto(dataUrl, false)) || dataUrl;
   }
 
   try {
-    let blob: Blob | null = null;
-
     const caminho = extrairCaminhoEvidenciasOS(url);
     if (caminho) {
       const { data } = await supabase.storage.from('evidencias-os').download(caminho);
-      if (data) blob = data;
-    }
-
-    if (!blob) {
-      const resp = await fetch(url, { cache: 'no-store' });
-      if (resp.ok) blob = await resp.blob();
-    }
-
-    if (blob) {
-      return await blobParaAssinaturaPretaTransparente(blob);
-    }
-
-    return null;
-  } catch {
-    return null;
-  }
-}
-
-async function blobParaPngBase64(blob: Blob): Promise<string | null> {
-  const objectUrl = URL.createObjectURL(blob);
-  try {
-    return await new Promise<string>((resolve, reject) => {
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.createElement('canvas');
-        canvas.width = img.naturalWidth || 800;
-        canvas.height = img.naturalHeight || 600;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          reject(new Error('Sem contexto 2D'));
-          return;
+      if (data) {
+        const objectUrl = URL.createObjectURL(data);
+        try {
+          const resultado = await imgElementoParaTracoPreto(objectUrl, false);
+          if (resultado) return resultado;
+        } finally {
+          URL.revokeObjectURL(objectUrl);
         }
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL('image/png'));
-      };
-      img.onerror = () => reject(new Error('Falha ao decodificar foto'));
-      img.src = objectUrl;
-    });
-  } finally {
-    URL.revokeObjectURL(objectUrl);
+      }
+    }
+
+    const resp = await fetch(url, { cache: 'no-store' });
+    if (resp.ok) {
+      const blob = await resp.blob();
+      const objectUrl = URL.createObjectURL(blob);
+      try {
+        const resultado = await imgElementoParaTracoPreto(objectUrl, false);
+        if (resultado) return resultado;
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    }
+  } catch {
+    // tenta fallback via img
   }
+
+  return await imgElementoParaTracoPreto(url, true);
 }
 
 async function carregarFotoComoBase64Seguro(url: string): Promise<string | null> {
@@ -252,23 +212,34 @@ async function carregarFotoComoBase64Seguro(url: string): Promise<string | null>
   if (url.startsWith('data:image')) return url;
 
   try {
-    let blob: Blob | null = null;
     const caminho = extrairCaminhoEvidenciasOS(url);
     if (caminho) {
       const { data } = await supabase.storage.from('evidencias-os').download(caminho);
-      if (data) blob = data;
+      if (data) {
+        return await new Promise<string | null>((resolve) => {
+          const reader = new FileReader();
+          reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+          reader.onerror = () => resolve(null);
+          reader.readAsDataURL(data);
+        });
+      }
     }
-    if (!blob) {
-      const resp = await fetch(url, { cache: 'no-store' });
-      if (resp.ok) blob = await resp.blob();
+
+    const resp = await fetch(url, { cache: 'no-store' });
+    if (resp.ok) {
+      const blob = await resp.blob();
+      return await new Promise<string | null>((resolve) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : null);
+        reader.onerror = () => resolve(null);
+        reader.readAsDataURL(blob);
+      });
     }
-    if (blob) {
-      return await blobParaPngBase64(blob);
-    }
-    return null;
   } catch {
-    return null;
+    // fallback para URL original
   }
+
+  return null;
 }
 
 export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
@@ -299,9 +270,9 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
 
     const prepararImagens = async () => {
       if (origemAssinatura) {
-        const resAssinatura = await carregarAssinaturaPretaTransparente(origemAssinatura);
-        if (ativo && resAssinatura) {
-          setAssinaturaBase64(resAssinatura.dataUrl);
+        const b64Assinatura = await carregarAssinaturaPretaTransparente(origemAssinatura);
+        if (ativo && b64Assinatura) {
+          setAssinaturaBase64(b64Assinatura);
         }
       }
 
@@ -402,8 +373,8 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
       if (origemAssinatura && (!b64Assinatura || !b64Assinatura.startsWith('data:'))) {
         const carregada = await carregarAssinaturaPretaTransparente(origemAssinatura);
         if (carregada) {
-          b64Assinatura = carregada.dataUrl;
-          setAssinaturaBase64(carregada.dataUrl);
+          b64Assinatura = carregada;
+          setAssinaturaBase64(carregada);
         }
       }
 
@@ -742,7 +713,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
 
               <div className="text-center">
                 {srcAssinaturaExibicao ? (
-                  <div className="inline-block px-3 py-1.5">
+                  <div className="inline-block px-3 py-1">
                     <img
                       ref={imgAssinaturaRef}
                       src={srcAssinaturaExibicao}
@@ -757,7 +728,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
                           setAssinaturaCarregada(false);
                         }
                       }}
-                      className="h-16 w-auto max-w-[210px] mx-auto object-contain block"
+                      className="h-14 w-auto max-w-[200px] mx-auto object-contain block"
                     />
                     <p className="text-[10px] font-semibold text-slate-500 border-t border-slate-200 mt-1 pt-1">
                       {assinaturaCarregada
@@ -774,7 +745,10 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
             {/* 2) Evidências Fotográficas embaixo, grandes, sem cortar e na ordem (Antes -> Depois) */}
             {fotosOrdenadas.length > 0 && (
               <div className="space-y-3 pt-1">
-                <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                <h3
+                  style={ESTILO_SEM_CORTE}
+                  className="text-xs font-extrabold uppercase tracking-wider text-slate-700 flex items-center gap-1.5"
+                >
                   <Camera className="w-4 h-4 text-blue-600" /> Registro Fotográfico
                 </h3>
                 <div className="space-y-4">
