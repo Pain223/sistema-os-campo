@@ -187,6 +187,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
 
   const origemAssinatura = obterOrigemAssinatura(os);
   const [assinaturaBase64, setAssinaturaBase64] = useState<string | null>(null);
+  const [erroAssinatura, setErroAssinatura] = useState(false);
   const [fotosBase64, setFotosBase64] = useState<Record<string, string>>({});
 
   const codigoExibido = os.codigo_os || `OS-${String(os.numero_os).padStart(4, '0')}`;
@@ -198,6 +199,8 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
 
   useEffect(() => {
     let ativo = true;
+    setErroAssinatura(false);
+    setAssinaturaBase64(null);
 
     const prepararImagens = async () => {
       if (origemAssinatura) {
@@ -205,8 +208,6 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
         if (ativo && b64Assinatura) {
           setAssinaturaBase64(b64Assinatura);
         }
-      } else if (ativo) {
-        setAssinaturaBase64(null);
       }
 
       if (os.os_fotos && os.os_fotos.length > 0) {
@@ -226,6 +227,8 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
       ativo = false;
     };
   }, [origemAssinatura, os.os_fotos]);
+
+  const srcAssinaturaExibicao = assinaturaBase64 || origemAssinatura || undefined;
 
   const montarMensagemWhatsApp = () => {
     const linhas: string[] = [
@@ -648,12 +651,21 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
               </div>
 
               <div className="text-center">
-                {origemAssinatura ? (
+                {srcAssinaturaExibicao && !erroAssinatura ? (
                   <div className="inline-block border border-slate-300 rounded-xl px-4 py-2 bg-white shadow-2xs min-w-[230px]">
                     <img
                       ref={imgAssinaturaRef}
-                      src={assinaturaBase64 || origemAssinatura}
+                      src={srcAssinaturaExibicao}
                       alt="Assinatura do responsável"
+                      onLoad={() => setErroAssinatura(false)}
+                      onError={() => {
+                        const el = imgAssinaturaRef.current;
+                        if (el && assinaturaBase64 && el.src !== assinaturaBase64) {
+                          el.src = assinaturaBase64;
+                        } else {
+                          setErroAssinatura(true);
+                        }
+                      }}
                       className="h-20 w-auto max-w-[240px] mx-auto object-contain bg-white"
                     />
                     <p className="text-[10px] font-semibold text-slate-500 border-t border-slate-200 mt-1 pt-1">
