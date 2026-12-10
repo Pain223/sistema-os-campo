@@ -40,6 +40,31 @@ interface ModalComprovanteOSProps {
   somenteVisualizacao?: boolean;
 }
 
+async function aguardarImagemPronta(imgEl: HTMLImageElement | null, timeoutMs = 1500): Promise<void> {
+  if (!imgEl) return;
+  if (imgEl.complete && imgEl.naturalWidth > 0) {
+    if (typeof imgEl.decode === 'function') {
+      try {
+        await imgEl.decode();
+        return;
+      } catch {
+        // segue com fallback
+      }
+    }
+    return;
+  }
+
+  await new Promise<void>((resolve) => {
+    const timer = window.setTimeout(() => resolve(), timeoutMs);
+    const limparEResolver = () => {
+      window.clearTimeout(timer);
+      resolve();
+    };
+    imgEl.addEventListener('load', limparEResolver, { once: true });
+    imgEl.addEventListener('error', limparEResolver, { once: true });
+  });
+}
+
 async function carregarImagemComoBase64Seguro(url: string): Promise<string | null> {
   if (!url) return null;
   if (url.startsWith('data:')) return url;
@@ -69,6 +94,7 @@ async function carregarImagemComoBase64Seguro(url: string): Promise<string | nul
     try {
       return await new Promise<string>((resolve, reject) => {
         const img = new Image();
+        img.crossOrigin = 'anonymous';
         img.onload = () => {
           const canvas = document.createElement('canvas');
           canvas.width = img.naturalWidth || 400;
@@ -213,14 +239,14 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
     setGerandoPdf(true);
 
     try {
-      // Garante assinatura convertida em Base64 antes de capturar
-      if (os.assinatura_url && (!assinaturaBase64 || !assinaturaBase64.startsWith('data:'))) {
+      let srcFinalAssinatura = assinaturaBase64;
+
+      if (os.assinatura_url && (!srcFinalAssinatura || !srcFinalAssinatura.startsWith('data:'))) {
         const b64 = await carregarImagemComoBase64Seguro(os.assinatura_url);
         if (b64) {
+          srcFinalAssinatura = b64;
           setAssinaturaBase64(b64);
-          await new Promise((r) => setTimeout(r, 200));
         } else if (imgAssinaturaRef.current && imgAssinaturaRef.current.complete) {
-          // Captura direta do elemento img já carregado na tela
           try {
             const c = document.createElement('canvas');
             c.width = imgAssinaturaRef.current.naturalWidth || 300;
@@ -230,13 +256,48 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
               ctx.fillStyle = '#ffffff';
               ctx.fillRect(0, 0, c.width, c.height);
               ctx.drawImage(imgAssinaturaRef.current, 0, 0, c.width, c.height);
-              setAssinaturaBase64(c.toDataURL('image/png'));
-              await new Promise((r) => setTimeout(r, 150));
+              const capturado = c.toDataURL('image/png');
+              srcFinalAssinatura = capturado;
+              setAssinaturaBase64(capturado);
             }
           } catch {
             // ignora se tainted
           }
         }
+      }
+
+      if (os.os_fotos && os.os_fotos.length > 0) {
+        const mapaAtualizado: Record<string, string> = { ...fotosBase64 };
+        let alterouFoto = false;
+        await Promise.all(
+          os.os_fotos.map(async (f) => {
+            if (!mapaAtualizado[f.id] || !mapaAtualizado[f.id].startsWith('data:')) {
+              const b64 = await carregarImagemComoBase64Seguro(f.url_publica);
+              if (b64) {
+                mapaAtualizado[f.id] = b64;
+                alterouFoto = true;
+              }
+            }
+          })
+        );
+        if (alterouFoto) {
+          setFotosBase64(mapaAtualizado);
+        }
+      }
+
+      if (os.assinatura_url && imgAssinaturaRef.current) {
+        if (srcFinalAssinatura && imgAssinaturaRef.current.src !== srcFinalAssinatura) {
+          imgAssinaturaRef.current.src = srcFinalAssinatura;
+        }
+        await aguardarImagemPronta(imgAssinaturaRef.current);
+      }
+
+      if (areaImpressaoRef.current) {
+        const imgs = Array.from(areaImpressaoRef.current.querySelectorAll('img'));
+        await Promise.all(imgs.map((el) => aguardarImagemPronta(el)));
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+        );
       }
 
       const nomeArquivo = `${codigoExibido}_${(os.lojas?.nome || 'Cliente')
@@ -247,7 +308,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
         margin: 8,
         filename: nomeArquivo,
         image: { type: 'jpeg' as const, quality: 0.98 },
-        html2canvas: { scale: 2, useCORS: true, logging: false },
+        html2canvas: { scale: 2, useCORS: true, allowTaint: true, logging: false },
         jsPDF: { unit: 'mm' as const, format: 'a4' as const, orientation: 'portrait' as const },
       };
 
@@ -301,7 +362,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             {somenteVisualizacao ? (
               <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 text-slate-300 text-xs font-bold border border-slate-700">
-                <Eye className="w-3.5 h-3.5 text-blue-400"/>
+                <Eye className="w-3.5 h-3.5 text-blue-400" />
                 Modo Consulta
               </span>
             ) : (
@@ -311,7 +372,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
                   onClick={handleAbrirWhatsAppDireto}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold transition shadow"
                 >
-                  <MessageCircle className="w-4 h-4"/>
+                  <MessageCircle className="w-4 h-4" />
                   Enviar Mensagem
                 </button>
 
@@ -321,7 +382,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
                   disabled={gerandoPdf}
                   className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-extrabold transition shadow"
                 >
-                  <Share2 className="w-4 h-4"/>
+                  <Share2 className="w-4 h-4" />
                   {gerandoPdf ? 'Gerando PDF...' : 'Enviar PDF'}
                 </button>
 
@@ -332,7 +393,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
                   title="Baixar arquivo PDF"
                   className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 disabled:opacity-60 text-white text-xs font-bold transition"
                 >
-                  <FileDown className="w-4 h-4"/>
+                  <FileDown className="w-4 h-4" />
                   <span className="hidden sm:inline">Baixar PDF</span>
                 </button>
               </>
@@ -344,7 +405,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
               className="p-2 text-slate-400 hover:text-white hover:bg-slate-800 rounded-xl transition"
               title="Fechar"
             >
-              <X className="w-5 h-5"/>
+              <X className="w-5 h-5" />
             </button>
           </div>
         </div>
@@ -376,7 +437,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-50 p-4 rounded-xl border border-slate-200 text-xs">
               <div className="space-y-1">
                 <p className="font-extrabold uppercase text-slate-500 flex items-center gap-1">
-                  <Building2 className="w-3.5 h-3.5 text-blue-600"/> Dados do Cliente
+                  <Building2 className="w-3.5 h-3.5 text-blue-600" /> Dados do Cliente
                 </p>
                 <p className="font-bold text-sm text-slate-900">{os.lojas?.nome}</p>
                 {os.lojas?.cnpj_cpf && (
@@ -424,11 +485,11 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
               <span className="font-extrabold flex items-center gap-1.5">
                 {os.status === 'concluido' ? (
                   <>
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600"/> STATUS: CONCLUÍDO
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" /> STATUS: CONCLUÍDO
                   </>
                 ) : (
                   <>
-                    <Clock className="w-4 h-4 text-red-600"/> STATUS: PENDENTE / RETORNO
+                    <Clock className="w-4 h-4 text-red-600" /> STATUS: PENDENTE / RETORNO
                   </>
                 )}
               </span>
@@ -450,9 +511,9 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
                       className="flex items-center gap-2 p-2 rounded-lg border border-slate-200 text-xs"
                     >
                       {item.concluido ? (
-                        <CheckSquare className="w-4 h-4 text-emerald-600 shrink-0"/>
+                        <CheckSquare className="w-4 h-4 text-emerald-600 shrink-0" />
                       ) : (
-                        <Square className="w-4 h-4 text-slate-400 shrink-0"/>
+                        <Square className="w-4 h-4 text-slate-400 shrink-0" />
                       )}
                       <span>{item.descricao}</span>
                     </div>
@@ -475,7 +536,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
             {Array.isArray(os.pecas_usadas) && os.pecas_usadas.length > 0 && (
               <div className="space-y-1.5">
                 <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-600 flex items-center gap-1">
-                  <Package className="w-3.5 h-3.5 text-amber-600"/> Peças e Materiais Utilizados
+                  <Package className="w-3.5 h-3.5 text-amber-600" /> Peças e Materiais Utilizados
                 </h3>
                 <div className="border rounded-xl overflow-hidden text-xs">
                   {os.pecas_usadas.map((p, idx) => (
@@ -495,7 +556,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
             {(fotosAntes.length > 0 || fotosDepois.length > 0) && (
               <div className="space-y-2">
                 <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-600 flex items-center gap-1">
-                  <Camera className="w-3.5 h-3.5 text-purple-600"/> Registro Fotográfico
+                  <Camera className="w-3.5 h-3.5 text-purple-600" /> Registro Fotográfico
                 </h3>
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                   {[...fotosAntes, ...fotosDepois].map((foto) => (
@@ -521,7 +582,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
             <div className="pt-3 border-t border-slate-300 grid grid-cols-1 sm:grid-cols-2 gap-4 items-center text-xs">
               <div className="space-y-1">
                 <p className="font-extrabold uppercase text-slate-500 flex items-center gap-1">
-                  <UserCheck className="w-3.5 h-3.5 text-emerald-600"/> Validação do Cliente
+                  <UserCheck className="w-3.5 h-3.5 text-emerald-600" /> Validação do Cliente
                 </p>
                 <p>
                   <strong>Recebido por:</strong> {os.assinante_nome}
