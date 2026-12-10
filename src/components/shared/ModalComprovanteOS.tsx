@@ -96,7 +96,45 @@ async function aguardarImagemPronta(imgEl: HTMLImageElement | null, timeoutMs = 
   });
 }
 
-async function blobParaPngBase64ComFundoBranco(
+function transformarPixelsEmTracoPretoTransparente(
+  canvas: HTMLCanvasElement,
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number
+): string {
+  const imageData = ctx.getImageData(0, 0, w, h);
+  const data = imageData.data;
+
+  for (let i = 0; i < data.length; i += 4) {
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    const a = data[i + 3];
+
+    // Luminância e transparência: pixels claros/brancos ou transparentes viram transparentes;
+    // traços escuros ou com alpha viram preto sólido (#000000) com alpha firme.
+    const luminancia = 0.299 * r + 0.587 * g + 0.114 * b;
+    const escuro = 255 - luminancia;
+
+    if (a < 15 || (escuro < 20 && a < 120)) {
+      data[i] = 0;
+      data[i + 1] = 0;
+      data[i + 2] = 0;
+      data[i + 3] = 0;
+    } else {
+      const intensidade = Math.min(255, Math.max(a, escuro * 2.4));
+      data[i] = 0;
+      data[i + 1] = 0;
+      data[i + 2] = 0;
+      data[i + 3] = intensidade > 45 ? 255 : Math.round(intensidade);
+    }
+  }
+
+  ctx.putImageData(imageData, 0, 0);
+  return canvas.toDataURL('image/png');
+}
+
+async function blobParaAssinaturaPretaTransparente(
   blob: Blob
 ): Promise<{ dataUrl: string; width: number; height: number } | null> {
   const objectUrl = URL.createObjectURL(blob);
@@ -114,12 +152,12 @@ async function blobParaPngBase64ComFundoBranco(
           reject(new Error('Sem contexto 2D'));
           return;
         }
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, w, h);
+        ctx.clearRect(0, 0, w, h);
         ctx.drawImage(img, 0, 0, w, h);
-        resolve({ dataUrl: canvas.toDataURL('image/png'), width: w, height: h });
+        const dataUrl = transformarPixelsEmTracoPretoTransparente(canvas, ctx, w, h);
+        resolve({ dataUrl, width: w, height: h });
       };
-      img.onerror = () => reject(new Error('Falha ao decodificar imagem'));
+      img.onerror = () => reject(new Error('Falha ao decodificar assinatura'));
       img.src = objectUrl;
     });
   } finally {
@@ -127,7 +165,7 @@ async function blobParaPngBase64ComFundoBranco(
   }
 }
 
-async function carregarImagemComoBase64Seguro(
+async function carregarAssinaturaPretaTransparente(
   url: string
 ): Promise<{ dataUrl: string; width: number; height: number } | null> {
   if (!url) return null;
@@ -135,30 +173,29 @@ async function carregarImagemComoBase64Seguro(
   if (url.startsWith('data:image')) {
     return await new Promise((resolve) => {
       const img = new Image();
-      img.onload = () =>
-        resolve({
-          dataUrl: url,
-          width: img.naturalWidth || 480,
-          height: img.naturalHeight || 180,
-        });
+      img.onload = () => {
+        const w = img.naturalWidth || 480;
+        const h = img.naturalHeight || 180;
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.clearRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          const dataUrl = transformarPixelsEmTracoPretoTransparente(canvas, ctx, w, h);
+          resolve({ dataUrl, width: w, height: h });
+        } else {
+          resolve({ dataUrl: url, width: w, height: h });
+        }
+      };
       img.onerror = () => resolve({ dataUrl: url, width: 480, height: 180 });
       img.src = url;
     });
   }
 
   if (/^[A-Za-z0-9+/=]+$/.test(url.replace(/\s+/g, '')) && url.length > 100) {
-    const dataUrl = `data:image/png;base64,${url.replace(/\s+/g, '')}`;
-    return await new Promise((resolve) => {
-      const img = new Image();
-      img.onload = () =>
-        resolve({
-          dataUrl,
-          width: img.naturalWidth || 480,
-          height: img.naturalHeight || 180,
-        });
-      img.onerror = () => resolve({ dataUrl, width: 480, height: 180 });
-      img.src = dataUrl;
-    });
+    return carregarAssinaturaPretaTransparente(`data:image/png;base64,${url.replace(/\s+/g, '')}`);
   }
 
   try {
@@ -176,9 +213,58 @@ async function carregarImagemComoBase64Seguro(
     }
 
     if (blob) {
-      return await blobParaPngBase64ComFundoBranco(blob);
+      return await blobParaAssinaturaPretaTransparente(blob);
     }
 
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function blobParaPngBase64(blob: Blob): Promise<string | null> {
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    return await new Promise<string>((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth || 800;
+        canvas.height = img.naturalHeight || 600;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Sem contexto 2D'));
+          return;
+        }
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/png'));
+      };
+      img.onerror = () => reject(new Error('Falha ao decodificar foto'));
+      img.src = objectUrl;
+    });
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
+async function carregarFotoComoBase64Seguro(url: string): Promise<string | null> {
+  if (!url) return null;
+  if (url.startsWith('data:image')) return url;
+
+  try {
+    let blob: Blob | null = null;
+    const caminho = extrairCaminhoEvidenciasOS(url);
+    if (caminho) {
+      const { data } = await supabase.storage.from('evidencias-os').download(caminho);
+      if (data) blob = data;
+    }
+    if (!blob) {
+      const resp = await fetch(url, { cache: 'no-store' });
+      if (resp.ok) blob = await resp.blob();
+    }
+    if (blob) {
+      return await blobParaPngBase64(blob);
+    }
     return null;
   } catch {
     return null;
@@ -192,14 +278,10 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
 }) => {
   const areaImpressaoRef = useRef<HTMLDivElement>(null);
   const imgAssinaturaRef = useRef<HTMLImageElement>(null);
-  const boxAssinaturaRef = useRef<HTMLDivElement>(null);
   const [gerandoPdf, setGerandoPdf] = useState(false);
 
   const origemAssinatura = obterOrigemAssinatura(os);
   const [assinaturaBase64, setAssinaturaBase64] = useState<string | null>(null);
-  const [assinaturaDims, setAssinaturaDims] = useState<{ width: number; height: number } | null>(
-    null
-  );
   const [assinaturaCarregada, setAssinaturaCarregada] = useState(false);
   const [fotosBase64, setFotosBase64] = useState<Record<string, string>>({});
 
@@ -214,14 +296,12 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
     let ativo = true;
     setAssinaturaCarregada(false);
     setAssinaturaBase64(null);
-    setAssinaturaDims(null);
 
     const prepararImagens = async () => {
       if (origemAssinatura) {
-        const resAssinatura = await carregarImagemComoBase64Seguro(origemAssinatura);
+        const resAssinatura = await carregarAssinaturaPretaTransparente(origemAssinatura);
         if (ativo && resAssinatura) {
           setAssinaturaBase64(resAssinatura.dataUrl);
-          setAssinaturaDims({ width: resAssinatura.width, height: resAssinatura.height });
         }
       }
 
@@ -229,8 +309,8 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
         const mapa: Record<string, string> = {};
         await Promise.all(
           os.os_fotos.map(async (f) => {
-            const resFoto = await carregarImagemComoBase64Seguro(f.url_publica);
-            if (resFoto) mapa[f.id] = resFoto.dataUrl;
+            const b64 = await carregarFotoComoBase64Seguro(f.url_publica);
+            if (b64) mapa[f.id] = b64;
           })
         );
         if (ativo) setFotosBase64(mapa);
@@ -316,28 +396,19 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
     if (somenteVisualizacao || !areaImpressaoRef.current) return;
     setGerandoPdf(true);
 
-    const imgEl = imgAssinaturaRef.current;
-
     try {
-      let dadosAssinatura = assinaturaBase64
-        ? {
-            dataUrl: assinaturaBase64,
-            width: assinaturaDims?.width || 480,
-            height: assinaturaDims?.height || 180,
-          }
-        : null;
+      let b64Assinatura = assinaturaBase64;
 
-      if (origemAssinatura && (!dadosAssinatura || !dadosAssinatura.dataUrl.startsWith('data:'))) {
-        const carregada = await carregarImagemComoBase64Seguro(origemAssinatura);
+      if (origemAssinatura && (!b64Assinatura || !b64Assinatura.startsWith('data:'))) {
+        const carregada = await carregarAssinaturaPretaTransparente(origemAssinatura);
         if (carregada) {
-          dadosAssinatura = carregada;
+          b64Assinatura = carregada.dataUrl;
           setAssinaturaBase64(carregada.dataUrl);
-          setAssinaturaDims({ width: carregada.width, height: carregada.height });
         }
       }
 
-      if (imgEl && dadosAssinatura?.dataUrl && imgEl.src !== dadosAssinatura.dataUrl) {
-        imgEl.src = dadosAssinatura.dataUrl;
+      if (imgAssinaturaRef.current && b64Assinatura && imgAssinaturaRef.current.src !== b64Assinatura) {
+        imgAssinaturaRef.current.src = b64Assinatura;
       }
 
       if (os.os_fotos && os.os_fotos.length > 0) {
@@ -346,9 +417,9 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
         await Promise.all(
           os.os_fotos.map(async (f) => {
             if (!mapaAtualizado[f.id] || !mapaAtualizado[f.id].startsWith('data:')) {
-              const resFoto = await carregarImagemComoBase64Seguro(f.url_publica);
-              if (resFoto) {
-                mapaAtualizado[f.id] = resFoto.dataUrl;
+              const b64 = await carregarFotoComoBase64Seguro(f.url_publica);
+              if (b64) {
+                mapaAtualizado[f.id] = b64;
                 alterouFoto = true;
               }
             }
@@ -371,27 +442,16 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
         .replace(/[^a-zA-Z0-9_-]/g, '_')
         .slice(0, 30)}.pdf`;
 
-      const margemMm = 6;
       const opcoes = {
-        margin: margemMm,
+        margin: 6,
         filename: nomeArquivo,
-        image: { type: 'jpeg' as const, quality: 0.88 },
+        image: { type: 'png' as const, quality: 0.95 },
         html2canvas: { scale: 1.7, useCORS: true, allowTaint: true, logging: false },
         jsPDF: { unit: 'mm' as const, format: 'a4' as const, orientation: 'portrait' as const },
       };
 
-      const worker = html2pdf().set(opcoes).from(areaImpressaoRef.current).toPdf();
-      const pdfDoc = await worker.get('pdf');
-
-      // Usa o arraybuffer do próprio pdfDoc após garantir que ele foi gerado, evitando sobrescrita pelo outputPdf('blob')
-      let pdfBlob: Blob;
-      if (pdfDoc && typeof pdfDoc.output === 'function') {
-        const arrayBuffer: ArrayBuffer = pdfDoc.output('arraybuffer');
-        pdfBlob = new Blob([arrayBuffer], { type: 'application/pdf' });
-      } else {
-        pdfBlob = await worker.outputPdf('blob');
-      }
-
+      const worker = html2pdf().set(opcoes).from(areaImpressaoRef.current);
+      const pdfBlob: Blob = await worker.outputPdf('blob');
       const arquivoPdf = new File([pdfBlob], nomeArquivo, { type: 'application/pdf' });
 
       if (
@@ -682,10 +742,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
 
               <div className="text-center">
                 {srcAssinaturaExibicao ? (
-                  <div
-                    ref={boxAssinaturaRef}
-                    className="inline-block border border-slate-300 rounded-lg px-3 py-1.5 bg-white"
-                  >
+                  <div className="inline-block px-3 py-1.5">
                     <img
                       ref={imgAssinaturaRef}
                       src={srcAssinaturaExibicao}
@@ -700,7 +757,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
                           setAssinaturaCarregada(false);
                         }
                       }}
-                      className="max-h-14 w-auto max-w-[180px] mx-auto object-contain bg-white block"
+                      className="h-16 w-auto max-w-[210px] mx-auto object-contain block"
                     />
                     <p className="text-[10px] font-semibold text-slate-500 border-t border-slate-200 mt-1 pt-1">
                       {assinaturaCarregada
