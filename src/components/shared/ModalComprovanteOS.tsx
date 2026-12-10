@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   X,
   FileDown,
@@ -19,6 +19,7 @@ import {
 import html2pdf from 'html2pdf.js';
 import { OrdemServico, OSFoto, Loja } from '../../types/database';
 import { SERVICO_LABELS, formatarDataHora, calcularDuracao } from '../../lib/utils';
+import { supabase } from '../../lib/supabase';
 
 type LojaComExtras = Loja & {
   cnpj_cpf?: string | null;
@@ -40,13 +41,95 @@ interface ModalComprovanteOSProps {
   somenteVisualizacao?: boolean;
 }
 
+async function aguardarImagemPronta(imgEl: HTMLImageElement | null, timeoutMs = 1500): Promise<void> {
+  if (!imgEl) return;
+  if (imgEl.complete && imgEl.naturalWidth > 0) {
+    if (typeof imgEl.decode === 'function') {
+      try {
+        await imgEl.decode();
+        return;
+      } catch {
+        // segue com fallback
+      }
+    }
+    return;
+  }
+
+  await new Promise<void>((resolve) => {
+    const timer = window.setTimeout(() => resolve(), timeoutMs);
+    const limparEResolver = () => {
+      window.clearTimeout(timer);
+      resolve();
+    };
+    imgEl.addEventListener('load', limparEResolver, { once: true });
+    imgEl.addEventListener('error', limparEResolver, { once: true });
+  });
+}
+
+async function carregarImagemComoBase64Seguro(url: string): Promise<string | null> {
+  if (!url) return null;
+  if (url.startsWith('data:')) return url;
+
+  try {
+    let blob: Blob | null = null;
+
+    const regexBucket = /\/storage\/v1\/object\/(?:public|sign|authenticated)\/evidencias-os\/([^?]+)/;
+    const match = url.match(regexBucket);
+    if (match && match[1]) {
+      const caminho = decodeURIComponent(match[1]);
+      const { data } = await supabase.storage.from('evidencias-os').download(caminho);
+      if (data) blob = data;
+    }
+
+    if (!blob) {
+      const resp = await fetch(url, { mode: 'cors', cache: 'no-store' });
+      if (resp.ok) blob = await resp.blob();
+    }
+
+    if (!blob) return null;
+
+    const objectUrl = URL.createObjectURL(blob);
+    try {
+      return await new Promise<string>((resolve, reject) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          canvas.width = img.naturalWidth || 400;
+          canvas.height = img.naturalHeight || 160;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            reject(new Error('Sem contexto 2D'));
+            return;
+          }
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          resolve(canvas.toDataURL('image/png'));
+        };
+        img.onerror = () => reject(new Error('Falha ao decodificar imagem'));
+        img.src = objectUrl;
+      });
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
+  } catch (err) {
+    console.error('Erro ao converter imagem para Base64:', err);
+    return null;
+  }
+}
+
 export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
   os,
   onClose,
   somenteVisualizacao = false,
 }) => {
   const areaImpressaoRef = useRef<HTMLDivElement>(null);
+  const imgAssinaturaRef = useRef<HTMLImageElement>(null);
   const [gerandoPdf, setGerandoPdf] = useState(false);
+
+  const [assinaturaBase64, setAssinaturaBase64] = useState<string | null>(null);
+  const [fotosBase64, setFotosBase64] = useState<Record<string, string>>({});
 
   const codigoExibido = os.codigo_os || `OS-${String(os.numero_os).padStart(4, '0')}`;
   const duracaoFormatada = calcularDuracao(os.inicio_em, os.fim_em);
@@ -55,6 +138,35 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
   const fotosAntes = (os.os_fotos || []).filter((f) => f.tipo === 'antes');
   const fotosDepois = (os.os_fotos || []).filter((f) => f.tipo === 'depois');
   const fotosOrdenadas = [...fotosAntes, ...fotosDepois];
+
+  useEffect(() => {
+    let ativo = true;
+
+    const prepararImagens = async () => {
+      if (os.assinatura_url) {
+        const b64Assinatura = await carregarImagemComoBase64Seguro(os.assinatura_url);
+        if (ativo) setAssinaturaBase64(b64Assinatura || os.assinatura_url);
+      } else {
+        setAssinaturaBase64(null);
+      }
+
+      if (os.os_fotos && os.os_fotos.length > 0) {
+        const mapa: Record<string, string> = {};
+        await Promise.all(
+          os.os_fotos.map(async (f) => {
+            const b64 = await carregarImagemComoBase64Seguro(f.url_publica);
+            mapa[f.id] = b64 || f.url_publica;
+          })
+        );
+        if (ativo) setFotosBase64(mapa);
+      }
+    };
+
+    prepararImagens();
+    return () => {
+      ativo = false;
+    };
+  }, [os.assinatura_url, os.os_fotos]);
 
   const montarMensagemWhatsApp = () => {
     const linhas: string[] = [
@@ -128,16 +240,76 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
     setGerandoPdf(true);
 
     try {
+      let srcFinalAssinatura = assinaturaBase64;
+
+      if (os.assinatura_url && (!srcFinalAssinatura || !srcFinalAssinatura.startsWith('data:'))) {
+        const b64 = await carregarImagemComoBase64Seguro(os.assinatura_url);
+        if (b64) {
+          srcFinalAssinatura = b64;
+          setAssinaturaBase64(b64);
+        } else if (imgAssinaturaRef.current && imgAssinaturaRef.current.complete) {
+          try {
+            const c = document.createElement('canvas');
+            c.width = imgAssinaturaRef.current.naturalWidth || 300;
+            c.height = imgAssinaturaRef.current.naturalHeight || 120;
+            const ctx = c.getContext('2d');
+            if (ctx) {
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(0, 0, c.width, c.height);
+              ctx.drawImage(imgAssinaturaRef.current, 0, 0, c.width, c.height);
+              const capturado = c.toDataURL('image/png');
+              srcFinalAssinatura = capturado;
+              setAssinaturaBase64(capturado);
+            }
+          } catch {
+            // ignora se tainted
+          }
+        }
+      }
+
+      if (os.os_fotos && os.os_fotos.length > 0) {
+        const mapaAtualizado: Record<string, string> = { ...fotosBase64 };
+        let alterouFoto = false;
+        await Promise.all(
+          os.os_fotos.map(async (f) => {
+            if (!mapaAtualizado[f.id] || !mapaAtualizado[f.id].startsWith('data:')) {
+              const b64 = await carregarImagemComoBase64Seguro(f.url_publica);
+              if (b64) {
+                mapaAtualizado[f.id] = b64;
+                alterouFoto = true;
+              }
+            }
+          })
+        );
+        if (alterouFoto) {
+          setFotosBase64(mapaAtualizado);
+        }
+      }
+
+      if (os.assinatura_url && imgAssinaturaRef.current) {
+        if (srcFinalAssinatura && imgAssinaturaRef.current.src !== srcFinalAssinatura) {
+          imgAssinaturaRef.current.src = srcFinalAssinatura;
+        }
+        await aguardarImagemPronta(imgAssinaturaRef.current);
+      }
+
+      if (areaImpressaoRef.current) {
+        const imgs = Array.from(areaImpressaoRef.current.querySelectorAll('img'));
+        await Promise.all(imgs.map((el) => aguardarImagemPronta(el)));
+        await new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+        );
+      }
+
       const nomeArquivo = `${codigoExibido}_${(os.lojas?.nome || 'Cliente')
         .replace(/[^a-zA-Z0-9_-]/g, '_')
         .slice(0, 30)}.pdf`;
 
-      // Menor peso possível mantendo boa legibilidade visual no PDF
       const opcoes = {
         margin: 8,
         filename: nomeArquivo,
-        image: { type: 'jpeg' as const, quality: 0.65 },
-        html2canvas: { scale: 1.25, useCORS: true, allowTaint: true, logging: false },
+        image: { type: 'jpeg' as const, quality: 0.78 },
+        html2canvas: { scale: 1.4, useCORS: true, allowTaint: true, logging: false },
         jsPDF: { unit: 'mm' as const, format: 'a4' as const, orientation: 'portrait' as const },
       };
 
@@ -407,46 +579,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
               </div>
             )}
 
-            {/* Evidências Fotográficas em ordem (Antes -> Depois) e tamanho compacto */}
-            {fotosOrdenadas.length > 0 && (
-              <div className="space-y-2">
-                <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
-                  <Camera className="w-3.5 h-3.5 text-blue-600" /> Registro Fotográfico
-                </h3>
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                  {fotosOrdenadas.map((foto, index) => {
-                    const ehAntes = foto.tipo === 'antes';
-                    return (
-                      <div
-                        key={foto.id}
-                        className={`border rounded-xl overflow-hidden bg-slate-50 text-center ${
-                          ehAntes ? 'border-slate-200' : 'border-emerald-200/80'
-                        }`}
-                      >
-                        <img
-                          src={foto.url_publica}
-                          alt={`${ehAntes ? 'Antes' : 'Depois'} ${index + 1}`}
-                          crossOrigin="anonymous"
-                          loading="eager"
-                          className="w-full h-24 object-cover"
-                        />
-                        <span
-                          className={`block py-1 text-[10px] font-extrabold uppercase border-t ${
-                            ehAntes
-                              ? 'bg-slate-100 text-slate-600 border-slate-200'
-                              : 'bg-emerald-50 text-emerald-800 border-emerald-200/80'
-                          }`}
-                        >
-                          {ehAntes ? 'Antes do Serviço' : 'Depois do Serviço'}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* Assinatura e Validação */}
+            {/* 1) Assinatura e Validação acima das fotos */}
             <div className="pt-4 border-t-2 border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-4 items-center text-xs bg-slate-50/70 p-4 rounded-xl">
               <div className="space-y-1">
                 <p className="font-extrabold uppercase tracking-wider text-blue-700 flex items-center gap-1.5">
@@ -462,9 +595,10 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
 
               <div className="text-center">
                 {os.assinatura_url ? (
-                  <div className="inline-block border border-slate-300 rounded-xl px-4 py-2 bg-white shadow-2xs min-w-[190px]">
+                  <div className="inline-block border border-slate-300 rounded-xl px-4 py-2 bg-white shadow-2xs min-w-[200px]">
                     <img
-                      src={os.assinatura_url}
+                      ref={imgAssinaturaRef}
+                      src={assinaturaBase64 || os.assinatura_url}
                       alt="Assinatura do responsável"
                       crossOrigin="anonymous"
                       className="h-16 mx-auto object-contain"
@@ -478,6 +612,45 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
                 )}
               </div>
             </div>
+
+            {/* 2) Evidências Fotográficas embaixo, maiores e bem visíveis, na ordem (Antes -> Depois) */}
+            {fotosOrdenadas.length > 0 && (
+              <div className="space-y-2.5 pt-1">
+                <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
+                  <Camera className="w-4 h-4 text-blue-600" /> Registro Fotográfico
+                </h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  {fotosOrdenadas.map((foto, index) => {
+                    const ehAntes = foto.tipo === 'antes';
+                    return (
+                      <div
+                        key={foto.id}
+                        className={`border rounded-xl overflow-hidden bg-slate-50 text-center shadow-2xs ${
+                          ehAntes ? 'border-slate-200' : 'border-emerald-200/80'
+                        }`}
+                      >
+                        <img
+                          src={fotosBase64[foto.id] || foto.url_publica}
+                          alt={`${ehAntes ? 'Antes' : 'Depois'} ${index + 1}`}
+                          crossOrigin="anonymous"
+                          loading="eager"
+                          className="w-full h-44 sm:h-48 object-cover"
+                        />
+                        <span
+                          className={`block py-1.5 text-[11px] font-extrabold uppercase border-t ${
+                            ehAntes
+                              ? 'bg-slate-100 text-slate-700 border-slate-200'
+                              : 'bg-emerald-50 text-emerald-800 border-emerald-200/80'
+                          }`}
+                        >
+                          {ehAntes ? 'Antes do Serviço' : 'Depois do Serviço'}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>
