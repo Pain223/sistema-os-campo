@@ -41,7 +41,12 @@ interface ModalComprovanteOSProps {
   somenteVisualizacao?: boolean;
 }
 
-async function aguardarImagemPronta(imgEl: HTMLImageElement | null, timeoutMs = 1500): Promise<void> {
+const ESTILO_SEM_CORTE: React.CSSProperties = {
+  breakInside: 'avoid',
+  pageBreakInside: 'avoid',
+};
+
+async function aguardarImagemPronta(imgEl: HTMLImageElement | null, timeoutMs = 1800): Promise<void> {
   if (!imgEl) return;
   if (imgEl.complete && imgEl.naturalWidth > 0) {
     if (typeof imgEl.decode === 'function') {
@@ -66,6 +71,34 @@ async function aguardarImagemPronta(imgEl: HTMLImageElement | null, timeoutMs = 
   });
 }
 
+async function blobParaPngBase64ComFundoBranco(blob: Blob): Promise<string | null> {
+  const objectUrl = URL.createObjectURL(blob);
+  try {
+    return await new Promise<string>((resolve, reject) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = img.naturalWidth || 400;
+        canvas.height = img.naturalHeight || 160;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Sem contexto 2D'));
+          return;
+        }
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/png'));
+      };
+      img.onerror = () => reject(new Error('Falha ao decodificar imagem'));
+      img.src = objectUrl;
+    });
+  } finally {
+    URL.revokeObjectURL(objectUrl);
+  }
+}
+
 async function carregarImagemComoBase64Seguro(url: string): Promise<string | null> {
   if (!url) return null;
   if (url.startsWith('data:')) return url;
@@ -73,6 +106,7 @@ async function carregarImagemComoBase64Seguro(url: string): Promise<string | nul
   try {
     let blob: Blob | null = null;
 
+    // 1. Tenta baixar direto pelo SDK do Supabase Storage (evita bloqueio de CORS)
     const regexBucket = /\/storage\/v1\/object\/(?:public|sign|authenticated)\/evidencias-os\/([^?]+)/;
     const match = url.match(regexBucket);
     if (match && match[1]) {
@@ -81,38 +115,42 @@ async function carregarImagemComoBase64Seguro(url: string): Promise<string | nul
       if (data) blob = data;
     }
 
+    // 2. Fallback via fetch
     if (!blob) {
       const resp = await fetch(url, { mode: 'cors', cache: 'no-store' });
       if (resp.ok) blob = await resp.blob();
     }
 
-    if (!blob) return null;
+    if (blob) {
+      const b64 = await blobParaPngBase64ComFundoBranco(blob);
+      if (b64) return b64;
+    }
 
-    const objectUrl = URL.createObjectURL(blob);
-    try {
-      return await new Promise<string>((resolve, reject) => {
-        const img = new Image();
-        img.crossOrigin = 'anonymous';
-        img.onload = () => {
+    // 3. Fallback via imagem com crossOrigin
+    return await new Promise<string | null>((resolve) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        try {
           const canvas = document.createElement('canvas');
           canvas.width = img.naturalWidth || 400;
           canvas.height = img.naturalHeight || 160;
           const ctx = canvas.getContext('2d');
           if (!ctx) {
-            reject(new Error('Sem contexto 2D'));
+            resolve(null);
             return;
           }
           ctx.fillStyle = '#ffffff';
           ctx.fillRect(0, 0, canvas.width, canvas.height);
           ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
           resolve(canvas.toDataURL('image/png'));
-        };
-        img.onerror = () => reject(new Error('Falha ao decodificar imagem'));
-        img.src = objectUrl;
-      });
-    } finally {
-      URL.revokeObjectURL(objectUrl);
-    }
+        } catch {
+          resolve(null);
+        }
+      };
+      img.onerror = () => resolve(null);
+      img.src = url;
+    });
   } catch (err) {
     console.error('Erro ao converter imagem para Base64:', err);
     return null;
@@ -418,7 +456,10 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
             className="p-5 sm:p-6 space-y-5 text-slate-800 bg-white rounded-xl border border-slate-200 shadow-sm"
           >
             {/* Cabeçalho executivo da OS */}
-            <div className="rounded-xl bg-slate-900 text-white p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b-4 border-blue-600 break-inside-avoid">
+            <div
+              style={ESTILO_SEM_CORTE}
+              className="rounded-xl bg-slate-900 text-white p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b-4 border-blue-600"
+            >
               <div className="space-y-1">
                 <div className="inline-flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-widest text-blue-400">
                   <Wrench className="w-3.5 h-3.5" /> Sistema OS Campo
@@ -441,7 +482,10 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
             </div>
 
             {/* Dados do Cliente e Atendimento */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-50 p-4 rounded-xl border border-slate-200 text-xs break-inside-avoid">
+            <div
+              style={ESTILO_SEM_CORTE}
+              className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-50 p-4 rounded-xl border border-slate-200 text-xs"
+            >
               <div className="space-y-1">
                 <p className="font-extrabold uppercase tracking-wider text-blue-700 flex items-center gap-1.5 pb-0.5 border-b border-slate-200">
                   <Building2 className="w-3.5 h-3.5 text-blue-600" /> Dados do Cliente
@@ -495,7 +539,8 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
 
             {/* Status */}
             <div
-              className={`px-4 py-3 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 break-inside-avoid ${
+              style={ESTILO_SEM_CORTE}
+              className={`px-4 py-3 rounded-xl border text-xs flex flex-wrap items-center justify-between gap-2 ${
                 os.status === 'concluido'
                   ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
                   : 'bg-red-50 border-red-200 text-red-900'
@@ -519,7 +564,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
 
             {/* Checklist */}
             {Array.isArray(os.checklist_itens) && os.checklist_itens.length > 0 && (
-              <div className="space-y-2 break-inside-avoid">
+              <div style={ESTILO_SEM_CORTE} className="space-y-2">
                 <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
                   <span className="w-1.5 h-4 rounded-full bg-blue-600 inline-block" />
                   Checklist de Verificação
@@ -547,7 +592,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
             )}
 
             {/* Relatório Técnico */}
-            <div className="space-y-1.5 break-inside-avoid">
+            <div style={ESTILO_SEM_CORTE} className="space-y-1.5">
               <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
                 <span className="w-1.5 h-4 rounded-full bg-blue-600 inline-block" />
                 Relatório Técnico Descritivo
@@ -559,7 +604,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
 
             {/* Peças Utilizadas */}
             {Array.isArray(os.pecas_usadas) && os.pecas_usadas.length > 0 && (
-              <div className="space-y-1.5 break-inside-avoid">
+              <div style={ESTILO_SEM_CORTE} className="space-y-1.5">
                 <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
                   <Package className="w-3.5 h-3.5 text-blue-600" /> Peças e Materiais Utilizados
                 </h3>
@@ -579,8 +624,11 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
               </div>
             )}
 
-            {/* 1) Assinatura e Validação acima das fotos, sem quebrar ao meio entre páginas */}
-            <div className="pt-4 border-t-2 border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-4 items-center text-xs bg-slate-50/70 p-4 rounded-xl break-inside-avoid">
+            {/* 1) Assinatura e Validação acima das fotos */}
+            <div
+              style={ESTILO_SEM_CORTE}
+              className="pt-4 mt-2 border-t-2 border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-4 items-center text-xs bg-slate-50/70 p-4 rounded-xl"
+            >
               <div className="space-y-1">
                 <p className="font-extrabold uppercase tracking-wider text-blue-700 flex items-center gap-1.5">
                   <UserCheck className="w-4 h-4 text-emerald-600" /> Validação do Cliente
@@ -613,7 +661,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
               </div>
             </div>
 
-            {/* 2) Evidências Fotográficas embaixo, com maior comprimento na horizontal e ordem (Antes -> Depois) */}
+            {/* 2) Evidências Fotográficas embaixo, compridas na largura e cabendo no limite da página */}
             {fotosOrdenadas.length > 0 && (
               <div className="space-y-3 pt-1">
                 <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
@@ -625,7 +673,8 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
                     return (
                       <div
                         key={foto.id}
-                        className={`border rounded-xl overflow-hidden bg-slate-50 text-center shadow-2xs break-inside-avoid ${
+                        style={ESTILO_SEM_CORTE}
+                        className={`border rounded-xl overflow-hidden bg-slate-50 text-center shadow-2xs ${
                           ehAntes ? 'border-slate-200' : 'border-emerald-200/80'
                         }`}
                       >
@@ -634,7 +683,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
                           alt={`${ehAntes ? 'Antes' : 'Depois'} ${index + 1}`}
                           crossOrigin="anonymous"
                           loading="eager"
-                          className="w-full h-56 sm:h-64 object-contain bg-white"
+                          className="w-full max-h-48 sm:max-h-52 object-contain bg-white"
                         />
                         <span
                           className={`block py-1.5 text-[11px] font-extrabold uppercase border-t ${
