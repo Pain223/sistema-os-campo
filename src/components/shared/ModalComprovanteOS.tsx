@@ -29,6 +29,8 @@ type LojaComExtras = Loja & {
 
 export interface OrdemServicoComprovante extends OrdemServico {
   codigo_os?: string | null;
+  assinatura_base64?: string | null;
+  assinatura?: string | null;
   os_fotos?: OSFoto[];
   lojas?: LojaComExtras;
   loja_setores?: { nome: string } | null;
@@ -45,6 +47,13 @@ const ESTILO_SEM_CORTE: React.CSSProperties = {
   breakInside: 'avoid',
   pageBreakInside: 'avoid',
 };
+
+function obterOrigemAssinatura(os: OrdemServicoComprovante): string | null {
+  const origem = os.assinatura_url || os.assinatura_base64 || os.assinatura || null;
+  if (!origem || typeof origem !== 'string') return null;
+  const limpa = origem.trim();
+  return limpa.length > 0 ? limpa : null;
+}
 
 async function aguardarImagemPronta(imgEl: HTMLImageElement | null, timeoutMs = 2200): Promise<void> {
   if (!imgEl) return;
@@ -101,7 +110,12 @@ async function blobParaPngBase64ComFundoBranco(blob: Blob): Promise<string | nul
 
 async function carregarImagemComoBase64Seguro(url: string): Promise<string | null> {
   if (!url) return null;
-  if (url.startsWith('data:')) return url;
+  if (url.startsWith('data:image')) return url;
+
+  // Se vier em base64 puro sem prefixo data:image
+  if (/^[A-Za-z0-9+/=]+$/.test(url.replace(/\s+/g, '')) && url.length > 100) {
+    return `data:image/png;base64,${url.replace(/\s+/g, '')}`;
+  }
 
   try {
     let blob: Blob | null = null;
@@ -163,6 +177,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
   const imgAssinaturaRef = useRef<HTMLImageElement>(null);
   const [gerandoPdf, setGerandoPdf] = useState(false);
 
+  const origemAssinatura = obterOrigemAssinatura(os);
   const [assinaturaBase64, setAssinaturaBase64] = useState<string | null>(null);
   const [fotosBase64, setFotosBase64] = useState<Record<string, string>>({});
 
@@ -178,10 +193,10 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
     let ativo = true;
 
     const prepararImagens = async () => {
-      if (os.assinatura_url) {
-        const b64Assinatura = await carregarImagemComoBase64Seguro(os.assinatura_url);
-        if (ativo) setAssinaturaBase64(b64Assinatura || os.assinatura_url);
-      } else {
+      if (origemAssinatura) {
+        const b64Assinatura = await carregarImagemComoBase64Seguro(origemAssinatura);
+        if (ativo) setAssinaturaBase64(b64Assinatura || origemAssinatura);
+      } else if (ativo) {
         setAssinaturaBase64(null);
       }
 
@@ -201,7 +216,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
     return () => {
       ativo = false;
     };
-  }, [os.assinatura_url, os.os_fotos]);
+  }, [origemAssinatura, os.os_fotos]);
 
   const montarMensagemWhatsApp = () => {
     const linhas: string[] = [
@@ -277,9 +292,9 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
     try {
       let srcFinalAssinatura = assinaturaBase64;
 
-      if (os.assinatura_url) {
+      if (origemAssinatura) {
         if (!srcFinalAssinatura || !srcFinalAssinatura.startsWith('data:')) {
-          const b64 = await carregarImagemComoBase64Seguro(os.assinatura_url);
+          const b64 = await carregarImagemComoBase64Seguro(origemAssinatura);
           if (b64) {
             srcFinalAssinatura = b64;
             setAssinaturaBase64(b64);
@@ -646,11 +661,11 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
               </div>
 
               <div className="text-center">
-                {os.assinatura_url ? (
+                {origemAssinatura ? (
                   <div className="inline-block border border-slate-300 rounded-xl px-4 py-2 bg-white shadow-2xs min-w-[230px]">
                     <img
                       ref={imgAssinaturaRef}
-                      src={assinaturaBase64 || os.assinatura_url}
+                      src={assinaturaBase64 || origemAssinatura}
                       alt="Assinatura do responsável"
                       crossOrigin="anonymous"
                       className="h-20 w-auto max-w-[240px] mx-auto object-contain"
@@ -665,7 +680,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
               </div>
             </div>
 
-            {/* 2) Evidências Fotográficas embaixo, grandes, sem cortar e na ordem (Antes -> Depois) */}
+            {/* 2) Evidências Fotográficas embaixo, maiores, sem cortar e na ordem (Antes -> Depois) */}
             {fotosOrdenadas.length > 0 && (
               <div className="space-y-3 pt-1">
                 <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
@@ -687,7 +702,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
                           alt={`${ehAntes ? 'Antes' : 'Depois'} ${index + 1}`}
                           crossOrigin="anonymous"
                           loading="eager"
-                          className="w-full max-h-[340px] sm:max-h-[420px] object-contain bg-slate-50 mx-auto block"
+                          className="w-full max-h-[440px] sm:max-h-[540px] object-contain bg-slate-50 mx-auto block"
                         />
                         <span
                           className={`block py-1.5 text-[11px] font-extrabold uppercase border-t ${
