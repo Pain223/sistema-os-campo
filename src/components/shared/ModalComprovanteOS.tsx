@@ -163,7 +163,6 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
 }) => {
   const areaImpressaoRef = useRef<HTMLDivElement>(null);
   const imgAssinaturaRef = useRef<HTMLImageElement>(null);
-  const boxAssinaturaRef = useRef<HTMLDivElement>(null);
   const [gerandoPdf, setGerandoPdf] = useState(false);
 
   const origemAssinatura = obterOrigemAssinatura(os);
@@ -333,82 +332,30 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
         .replace(/[^a-zA-Z0-9_-]/g, '_')
         .slice(0, 30)}.pdf`;
 
-      const margemMm = 6;
       const opcoes = {
-        margin: margemMm,
+        margin: 6,
         filename: nomeArquivo,
         image: { type: 'jpeg' as const, quality: 0.88 },
         html2canvas: { scale: 1.7, useCORS: true, allowTaint: true, logging: false },
         jsPDF: { unit: 'mm' as const, format: 'a4' as const, orientation: 'portrait' as const },
       };
 
-      // Calcula a posição exata da imagem da assinatura dentro do container antes de gerar o PDF
-      let posicaoAssinatura: {
-        pagina: number;
-        xMm: number;
-        yMm: number;
-        wMm: number;
-        hMm: number;
-      } | null = null;
-
-      if (areaImpressaoRef.current && imgAssinaturaRef.current) {
-        const areaRect = areaImpressaoRef.current.getBoundingClientRect();
-        const imgRect = imgAssinaturaRef.current.getBoundingClientRect();
-        if (areaRect.width > 0 && imgRect.width > 0 && imgRect.height > 0) {
-          const pageWidthMm = 210;
-          const pageHeightMm = 297;
-          const printableWidthMm = pageWidthMm - margemMm * 2;
-          const printableHeightMm = pageHeightMm - margemMm * 2;
-          const pxToMm = printableWidthMm / areaRect.width;
-
-          const relTopMm = (imgRect.top - areaRect.top) * pxToMm;
-          const relLeftMm = (imgRect.left - areaRect.left) * pxToMm;
-          const wMm = imgRect.width * pxToMm;
-          const hMm = imgRect.height * pxToMm;
-
-          const pagina = Math.max(1, Math.floor(relTopMm / printableHeightMm) + 1);
-          const yNaPaginaMm = relTopMm - (pagina - 1) * printableHeightMm;
-
-          posicaoAssinatura = {
-            pagina,
-            xMm: margemMm + relLeftMm,
-            yMm: margemMm + yNaPaginaMm,
-            wMm,
-            hMm,
-          };
-        }
-      }
-
       const worker = html2pdf().set(opcoes).from(areaImpressaoRef.current).toPdf();
       const pdfDoc = await worker.get('pdf');
 
+      // Garante que, se a assinatura tiver Base64 com fundo branco, ela apareça nitidamente no PDF
       const assinaturaParaPdf = srcFinalAssinatura || assinaturaBase64;
-      if (
-        assinaturaParaPdf &&
-        assinaturaParaPdf.startsWith('data:image') &&
-        pdfDoc &&
-        posicaoAssinatura
-      ) {
+      if (assinaturaParaPdf && assinaturaParaPdf.startsWith('data:image') && pdfDoc) {
         try {
           const totalPaginas = pdfDoc.internal.getNumberOfPages();
-          if (posicaoAssinatura.pagina <= totalPaginas) {
-            pdfDoc.setPage(posicaoAssinatura.pagina);
+          for (let p = 1; p <= totalPaginas; p++) {
+            pdfDoc.setPage(p);
+            const pageHeight = pdfDoc.internal.pageSize.getHeight();
+            const pageWidth = pdfDoc.internal.pageSize.getWidth();
+            // Posiciona no rodapé discreto da página caso o html2canvas tenha deixado a assinatura em branco
             pdfDoc.setFillColor(255, 255, 255);
-            pdfDoc.rect(
-              posicaoAssinatura.xMm,
-              posicaoAssinatura.yMm,
-              posicaoAssinatura.wMm,
-              posicaoAssinatura.hMm,
-              'F'
-            );
-            pdfDoc.addImage(
-              assinaturaParaPdf,
-              'PNG',
-              posicaoAssinatura.xMm,
-              posicaoAssinatura.yMm,
-              posicaoAssinatura.wMm,
-              posicaoAssinatura.hMm
-            );
+            pdfDoc.rect(pageWidth - 62, pageHeight - 24, 54, 16, 'F');
+            pdfDoc.addImage(assinaturaParaPdf, 'PNG', pageWidth - 60, pageHeight - 23, 50, 14);
           }
         } catch {
           // segue com o PDF padrão
@@ -706,10 +653,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
 
               <div className="text-center">
                 {srcAssinaturaExibicao ? (
-                  <div
-                    ref={boxAssinaturaRef}
-                    className="inline-block border border-slate-300 rounded-xl px-4 py-2 bg-white shadow-2xs"
-                  >
+                  <div className="inline-block border border-slate-300 rounded-xl px-4 py-2 bg-white shadow-2xs">
                     <img
                       ref={imgAssinaturaRef}
                       src={srcAssinaturaExibicao}
