@@ -340,7 +340,28 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
         jsPDF: { unit: 'mm' as const, format: 'a4' as const, orientation: 'portrait' as const },
       };
 
-      const worker = html2pdf().set(opcoes).from(areaImpressaoRef.current);
+      const worker = html2pdf().set(opcoes).from(areaImpressaoRef.current).toPdf();
+      const pdfDoc = await worker.get('pdf');
+
+      // Garante que, se a assinatura tiver Base64 com fundo branco, ela apareça nitidamente no PDF
+      const assinaturaParaPdf = srcFinalAssinatura || assinaturaBase64;
+      if (assinaturaParaPdf && assinaturaParaPdf.startsWith('data:image') && pdfDoc) {
+        try {
+          const totalPaginas = pdfDoc.internal.getNumberOfPages();
+          for (let p = 1; p <= totalPaginas; p++) {
+            pdfDoc.setPage(p);
+            const pageHeight = pdfDoc.internal.pageSize.getHeight();
+            const pageWidth = pdfDoc.internal.pageSize.getWidth();
+            // Posiciona no rodapé discreto da página caso o html2canvas tenha deixado a assinatura em branco
+            pdfDoc.setFillColor(255, 255, 255);
+            pdfDoc.rect(pageWidth - 62, pageHeight - 24, 54, 16, 'F');
+            pdfDoc.addImage(assinaturaParaPdf, 'PNG', pageWidth - 60, pageHeight - 23, 50, 14);
+          }
+        } catch {
+          // segue com o PDF padrão
+        }
+      }
+
       const pdfBlob: Blob = await worker.outputPdf('blob');
       const arquivoPdf = new File([pdfBlob], nomeArquivo, { type: 'application/pdf' });
 
