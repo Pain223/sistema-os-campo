@@ -46,7 +46,7 @@ const ESTILO_SEM_CORTE: React.CSSProperties = {
   pageBreakInside: 'avoid',
 };
 
-async function aguardarImagemPronta(imgEl: HTMLImageElement | null, timeoutMs = 2000): Promise<void> {
+async function aguardarImagemPronta(imgEl: HTMLImageElement | null, timeoutMs = 2200): Promise<void> {
   if (!imgEl) return;
   if (imgEl.complete && imgEl.naturalWidth > 0) {
     if (typeof imgEl.decode === 'function') {
@@ -79,8 +79,8 @@ async function blobParaPngBase64ComFundoBranco(blob: Blob): Promise<string | nul
       img.crossOrigin = 'anonymous';
       img.onload = () => {
         const canvas = document.createElement('canvas');
-        canvas.width = img.naturalWidth || 420;
-        canvas.height = img.naturalHeight || 160;
+        canvas.width = img.naturalWidth || 480;
+        canvas.height = img.naturalHeight || 180;
         const ctx = canvas.getContext('2d');
         if (!ctx) {
           reject(new Error('Sem contexto 2D'));
@@ -106,7 +106,6 @@ async function carregarImagemComoBase64Seguro(url: string): Promise<string | nul
   try {
     let blob: Blob | null = null;
 
-    // 1. Extrai caminho relativo do bucket evidencias-os (público, assinado ou autenticado)
     const regexBucket = /\/storage\/v1\/object\/(?:public|sign|authenticated)\/evidencias-os\/([^?]+)/;
     const match = url.match(regexBucket);
     if (match && match[1]) {
@@ -115,7 +114,6 @@ async function carregarImagemComoBase64Seguro(url: string): Promise<string | nul
       if (data) blob = data;
     }
 
-    // 2. Fallback via fetch
     if (!blob) {
       const resp = await fetch(url, { mode: 'cors', cache: 'no-store' });
       if (resp.ok) blob = await resp.blob();
@@ -126,15 +124,14 @@ async function carregarImagemComoBase64Seguro(url: string): Promise<string | nul
       if (b64) return b64;
     }
 
-    // 3. Fallback direto via Image + Canvas
     return await new Promise<string | null>((resolve) => {
       const img = new Image();
       img.crossOrigin = 'anonymous';
       img.onload = () => {
         try {
           const canvas = document.createElement('canvas');
-          canvas.width = img.naturalWidth || 420;
-          canvas.height = img.naturalHeight || 160;
+          canvas.width = img.naturalWidth || 480;
+          canvas.height = img.naturalHeight || 180;
           const ctx = canvas.getContext('2d');
           if (!ctx) {
             resolve(null);
@@ -280,7 +277,6 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
     try {
       let srcFinalAssinatura = assinaturaBase64;
 
-      // Sempre tenta garantir Base64 para a assinatura antes de exportar
       if (os.assinatura_url) {
         if (!srcFinalAssinatura || !srcFinalAssinatura.startsWith('data:')) {
           const b64 = await carregarImagemComoBase64Seguro(os.assinatura_url);
@@ -296,12 +292,14 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
           }
           await aguardarImagemPronta(imgAssinaturaRef.current);
 
-          // Se ainda não tiver dataURL e o img carregou, tenta capturar via canvas direto
-          if ((!srcFinalAssinatura || !srcFinalAssinatura.startsWith('data:')) && imgAssinaturaRef.current.complete) {
+          if (
+            (!srcFinalAssinatura || !srcFinalAssinatura.startsWith('data:')) &&
+            imgAssinaturaRef.current.complete
+          ) {
             try {
               const c = document.createElement('canvas');
-              c.width = imgAssinaturaRef.current.naturalWidth || 320;
-              c.height = imgAssinaturaRef.current.naturalHeight || 120;
+              c.width = imgAssinaturaRef.current.naturalWidth || 420;
+              c.height = imgAssinaturaRef.current.naturalHeight || 160;
               const ctx = c.getContext('2d');
               if (ctx) {
                 ctx.fillStyle = '#ffffff';
@@ -352,8 +350,8 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
       const opcoes = {
         margin: 6,
         filename: nomeArquivo,
-        image: { type: 'jpeg' as const, quality: 0.78 },
-        html2canvas: { scale: 1.4, useCORS: true, allowTaint: true, logging: false },
+        image: { type: 'jpeg' as const, quality: 0.88 },
+        html2canvas: { scale: 1.8, useCORS: true, allowTaint: true, logging: false },
         jsPDF: { unit: 'mm' as const, format: 'a4' as const, orientation: 'portrait' as const },
       };
 
@@ -630,7 +628,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
               </div>
             )}
 
-            {/* 1) Assinatura e Validação acima das fotos */}
+            {/* 1) Assinatura e Validação acima das fotos, sem quebrar ao meio entre páginas */}
             <div
               style={ESTILO_SEM_CORTE}
               className="pt-4 border-t-2 border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-4 items-center text-xs bg-slate-50/70 p-4 rounded-xl"
@@ -649,13 +647,13 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
 
               <div className="text-center">
                 {os.assinatura_url ? (
-                  <div className="inline-block border border-slate-300 rounded-xl px-4 py-2 bg-white shadow-2xs min-w-[220px]">
+                  <div className="inline-block border border-slate-300 rounded-xl px-4 py-2 bg-white shadow-2xs min-w-[230px]">
                     <img
                       ref={imgAssinaturaRef}
                       src={assinaturaBase64 || os.assinatura_url}
                       alt="Assinatura do responsável"
                       crossOrigin="anonymous"
-                      className="h-16 w-auto max-w-[220px] mx-auto object-contain"
+                      className="h-20 w-auto max-w-[240px] mx-auto object-contain"
                     />
                     <p className="text-[10px] font-semibold text-slate-500 border-t border-slate-200 mt-1 pt-1">
                       Assinatura Digital do Responsável
@@ -667,13 +665,13 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
               </div>
             </div>
 
-            {/* 2) Evidências Fotográficas embaixo, indo até o limite da página na largura e na ordem (Antes -> Depois) */}
+            {/* 2) Evidências Fotográficas embaixo, grandes, sem cortar e na ordem (Antes -> Depois) */}
             {fotosOrdenadas.length > 0 && (
               <div className="space-y-3 pt-1">
                 <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-700 flex items-center gap-1.5">
                   <Camera className="w-4 h-4 text-blue-600" /> Registro Fotográfico
                 </h3>
-                <div className="space-y-3.5">
+                <div className="space-y-4">
                   {fotosOrdenadas.map((foto, index) => {
                     const ehAntes = foto.tipo === 'antes';
                     return (
@@ -689,7 +687,7 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
                           alt={`${ehAntes ? 'Antes' : 'Depois'} ${index + 1}`}
                           crossOrigin="anonymous"
                           loading="eager"
-                          className="w-full h-56 sm:h-64 object-cover block"
+                          className="w-full max-h-[340px] sm:max-h-[420px] object-contain bg-slate-50 mx-auto block"
                         />
                         <span
                           className={`block py-1.5 text-[11px] font-extrabold uppercase border-t ${
