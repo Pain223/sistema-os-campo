@@ -281,6 +281,9 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
     if (somenteVisualizacao || !areaImpressaoRef.current) return;
     setGerandoPdf(true);
 
+    let canvasSubstituto: HTMLCanvasElement | null = null;
+    const imgEl = imgAssinaturaRef.current;
+
     try {
       let srcFinalAssinatura = assinaturaBase64;
 
@@ -293,11 +296,51 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
           }
         }
 
-        if (imgAssinaturaRef.current) {
-          if (srcFinalAssinatura && imgAssinaturaRef.current.src !== srcFinalAssinatura) {
-            imgAssinaturaRef.current.src = srcFinalAssinatura;
+        if (imgEl) {
+          if (srcFinalAssinatura && imgEl.src !== srcFinalAssinatura) {
+            imgEl.src = srcFinalAssinatura;
           }
-          await aguardarImagemPronta(imgAssinaturaRef.current);
+          await aguardarImagemPronta(imgEl);
+
+          // Cria um <canvas> temporário com as mesmas dimensões visuais para o html2canvas capturar com segurança
+          const fonte = srcFinalAssinatura || origemAssinatura;
+          if (fonte && imgEl.parentElement) {
+            const tempCanvas = document.createElement('canvas');
+            const rect = imgEl.getBoundingClientRect();
+            tempCanvas.width = Math.max(180, Math.round((rect.width || 180) * 2));
+            tempCanvas.height = Math.max(64, Math.round((rect.height || 64) * 2));
+            tempCanvas.className = imgEl.className;
+            tempCanvas.style.width = rect.width ? `${rect.width}px` : '180px';
+            tempCanvas.style.height = rect.height ? `${rect.height}px` : '64px';
+
+            const ctx = tempCanvas.getContext('2d');
+            if (ctx) {
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(0, 0, tempCanvas.width, tempCanvas.height);
+
+              await new Promise<void>((resolve) => {
+                const tempImg = new Image();
+                tempImg.onload = () => {
+                  const ratio = Math.min(
+                    tempCanvas.width / (tempImg.naturalWidth || tempCanvas.width),
+                    tempCanvas.height / (tempImg.naturalHeight || tempCanvas.height)
+                  );
+                  const drawW = (tempImg.naturalWidth || tempCanvas.width) * ratio;
+                  const drawH = (tempImg.naturalHeight || tempCanvas.height) * ratio;
+                  const dx = (tempCanvas.width - drawW) / 2;
+                  const dy = (tempCanvas.height - drawH) / 2;
+                  ctx.drawImage(tempImg, dx, dy, drawW, drawH);
+                  resolve();
+                };
+                tempImg.onerror = () => resolve();
+                tempImg.src = fonte;
+              });
+
+              imgEl.style.display = 'none';
+              imgEl.parentElement.insertBefore(tempCanvas, imgEl);
+              canvasSubstituto = tempCanvas;
+            }
+          }
         }
       }
 
@@ -369,6 +412,12 @@ export const ModalComprovanteOS: React.FC<ModalComprovanteOSProps> = ({
       alert('Não foi possível gerar o PDF automático neste navegador. Use a opção Imprimir.');
       window.print();
     } finally {
+      if (canvasSubstituto && canvasSubstituto.parentElement) {
+        canvasSubstituto.parentElement.removeChild(canvasSubstituto);
+      }
+      if (imgEl) {
+        imgEl.style.display = '';
+      }
       setGerandoPdf(false);
     }
   };
