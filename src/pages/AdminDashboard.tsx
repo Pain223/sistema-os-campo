@@ -1,4 +1,3 @@
-
 import React, { useEffect, useState } from 'react';
 import {
   LogOut,
@@ -157,6 +156,7 @@ export const AdminDashboard: React.FC = () => {
 
   // Modais e seleções
   const [osSelecionada, setOsSelecionada] = useState<OrdemServicoExpandida | null>(null);
+  const [tecnicoModalOS, setTecnicoModalOS] = useState<Perfil | null>(null);
   const [osParaEditar, setOsParaEditar] = useState<OrdemServicoEditavel | null>(null);
   const [lojaProntuario, setLojaProntuario] = useState<LojaExpandida | null>(null);
   const [filtroAparelhoHistorico, setFiltroAparelhoHistorico] = useState<string>('todos');
@@ -193,6 +193,16 @@ export const AdminDashboard: React.FC = () => {
 
   const formatarCodigoOS = (os: OrdemServicoExpandida) =>
     os.codigo_os || `OS-${String(os.numero_os).padStart(4, '0')}`;
+
+  const pertenceAoTecnico = (os: OrdemServicoExpandida, tec: Perfil) => {
+    const nomeTec = (tec.nome || '').trim().toLowerCase();
+    const nomeOs = (os.perfis?.nome || '').trim().toLowerCase();
+    return (
+      os.tecnico_id === tec.id ||
+      os.perfis?.id === tec.id ||
+      (Boolean(nomeTec) && nomeOs === nomeTec)
+    );
+  };
 
   const carregarLogsAuditoria = async () => {
     if (!podeVerAuditoria) return;
@@ -609,6 +619,17 @@ export const AdminDashboard: React.FC = () => {
     .sort((a, b) => b.total - a.total);
 
   const maxOsLoja = Math.max(...rankingLojas.map((r) => r.total), 1);
+
+  const tecnicosProdutividade = tecnicos.filter((t) => {
+    const nomeLower = (t.nome || '').trim().toLowerCase();
+    const qtd = ordens.filter((o) => pertenceAoTecnico(o, t)).length;
+    return (
+      t.role === 'tecnico' ||
+      qtd > 0 ||
+      nomeLower.includes('roseli') ||
+      nomeLower.includes('matheus')
+    );
+  });
 
   const setoresLojaAtual = setores.filter((s) => s.loja_id === lojaProntuario?.id);
   const aparelhosLojaAtual = aparelhos.filter((a) => a.loja_id === lojaProntuario?.id);
@@ -1589,22 +1610,30 @@ export const AdminDashboard: React.FC = () => {
               <div className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4">
                 <h3 className="font-extrabold text-slate-900">Produtividade por Técnico</h3>
                 <div className="space-y-2.5">
-                  {tecnicos
-                    .filter((t) => t.role === 'tecnico')
-                    .map((tec) => {
-                      const qtd = ordens.filter((o) => o.tecnico_id === tec.id).length;
-                      return (
-                        <div
-                          key={tec.id}
-                          className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs"
-                        >
-                          <span className="font-bold text-slate-800">{tec.nome}</span>
+                  {tecnicosProdutividade.map((tec) => {
+                    const qtd = ordens.filter((o) => pertenceAoTecnico(o, tec)).length;
+                    return (
+                      <div
+                        key={tec.id}
+                        className="flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs"
+                      >
+                        <span className="font-bold text-slate-800">{tec.nome}</span>
+                        <div className="flex items-center gap-2 shrink-0">
                           <span className="font-extrabold text-blue-700 bg-blue-50 px-3 py-1 rounded-full">
                             {qtd} OS realizadas
                           </span>
+                          <button
+                            type="button"
+                            disabled={qtd === 0}
+                            onClick={() => setTecnicoModalOS(tec)}
+                            className="inline-flex items-center gap-1 font-bold text-slate-700 hover:text-blue-700 bg-white hover:bg-blue-50 border border-slate-300 disabled:opacity-40 disabled:pointer-events-none px-2.5 py-1 rounded-lg transition"
+                          >
+                            <Eye className="w-3.5 h-3.5" /> Ver OS
+                          </button>
                         </div>
-                      );
-                    })}
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </div>
@@ -1877,8 +1906,83 @@ export const AdminDashboard: React.FC = () => {
         )}
       </main>
 
+      {tecnicoModalOS && (
+        <div className="fixed inset-0 z-40 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[85vh] flex flex-col shadow-2xl overflow-hidden border border-slate-200">
+            <div className="bg-slate-900 text-white px-5 py-4 flex items-center justify-between gap-3 shrink-0">
+              <div>
+                <span className="text-[11px] uppercase tracking-wider text-blue-400 font-bold">
+                  Ordens de Serviço Realizadas
+                </span>
+                <h3 className="text-base font-extrabold">{tecnicoModalOS.nome}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setTecnicoModalOS(null)}
+                className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 transition"
+              >
+                Fechar
+              </button>
+            </div>
+
+            <div className="overflow-y-auto p-4 sm:p-5 space-y-2.5 flex-1">
+              {ordens
+                .filter((o) => pertenceAoTecnico(o, tecnicoModalOS))
+                .map((os) => (
+                  <div
+                    key={os.id}
+                    className="p-3.5 rounded-xl border border-slate-200 bg-slate-50 hover:bg-white transition flex flex-wrap items-center justify-between gap-3"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-extrabold text-sm text-blue-700">
+                          {formatarCodigoOS(os)}
+                        </span>
+                        <span
+                          className={`text-[11px] px-2 py-0.5 rounded-full font-bold border ${
+                            SERVICO_LABELS[os.tipo_servico].badgeClass
+                          }`}
+                        >
+                          {SERVICO_LABELS[os.tipo_servico].label}
+                        </span>
+                        {os.status === 'concluido' ? (
+                          <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">
+                            Concluído
+                          </span>
+                        ) : (
+                          <span className="text-[11px] font-bold text-red-700 bg-red-50 px-2 py-0.5 rounded-full">
+                            Pendente
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs font-bold text-slate-800">
+                        {os.lojas?.nome || 'Cliente não informado'}
+                      </p>
+                      <p className="text-[11px] text-slate-400">
+                        {formatarDataHora(os.criado_em)}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setOsSelecionada(os)}
+                      className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-600 hover:bg-blue-50 bg-white border border-slate-200 px-3 py-2 rounded-xl transition shrink-0"
+                    >
+                      <Eye className="w-3.5 h-3.5" /> Abrir OS
+                    </button>
+                  </div>
+                ))}
+            </div>
+          </div>
+        </div>
+      )}
+
       {osSelecionada && (
-        <ModalComprovanteOS os={osSelecionada} onClose={() => setOsSelecionada(null)} />
+        <ModalComprovanteOS
+          os={osSelecionada}
+          onClose={() => setOsSelecionada(null)}
+          somenteVisualizacao={Boolean(tecnicoModalOS)}
+        />
       )}
 
       {osParaEditar && (
