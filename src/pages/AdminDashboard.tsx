@@ -620,16 +620,7 @@ export const AdminDashboard: React.FC = () => {
 
   const maxOsLoja = Math.max(...rankingLojas.map((r) => r.total), 1);
 
-  const tecnicosProdutividade = tecnicos.filter((t) => {
-    const nomeLower = (t.nome || '').trim().toLowerCase();
-    const qtd = ordens.filter((o) => pertenceAoTecnico(o, t)).length;
-    return (
-      t.role === 'tecnico' ||
-      qtd > 0 ||
-      nomeLower.includes('roseli') ||
-      nomeLower.includes('matheus')
-    );
-  });
+  const tecnicosProdutividade = tecnicos.filter((t) => t.role === 'tecnico');
 
   const setoresLojaAtual = setores.filter((s) => s.loja_id === lojaProntuario?.id);
   const aparelhosLojaAtual = aparelhos.filter((a) => a.loja_id === lojaProntuario?.id);
