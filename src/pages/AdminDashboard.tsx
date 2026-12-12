@@ -119,10 +119,18 @@ const EVENTO_BADGE: Record<TipoEventoAuditoria, { label: string; badgeClass: str
   delete: { label: 'Exclusão', badgeClass: 'bg-red-50 text-red-700 border-red-200' },
 };
 
+const EMAILS_PLANILHAS_AUTORIZADOS = [
+  'roseli@arconvenience.com',
+  'mb4571339@gmail.com',
+];
+
 export const AdminDashboard: React.FC = () => {
   const { session, perfil, signOut } = useAuth();
+  const emailLogado = (session?.user?.email || '').trim().toLowerCase();
   const podeVerAuditoria = isEmailAuditoriaAutorizado(session?.user?.email);
-  const podeUsarPlanilhasRoseli = isEmailPlanilhasRoseli(session?.user?.email);
+  const podeUsarPlanilhasRoseli =
+    isEmailPlanilhasRoseli(session?.user?.email) ||
+    EMAILS_PLANILHAS_AUTORIZADOS.includes(emailLogado);
 
   const [abaAtiva, setAbaAtiva] = useState<
     | 'relatorios'
@@ -1796,7 +1804,7 @@ export const AdminDashboard: React.FC = () => {
           </div>
         )}
 
-        {/* ================= ABA PLANILHAS CLIENTES (EXCLUSIVO roseli@arconvenience.com) ================= */}
+        {/* ================= ABA PLANILHAS CLIENTES (ROSELI + ADMIN) ================= */}
         {abaAtiva === 'planilhas_roseli' && podeUsarPlanilhasRoseli && (
           <PlanilhasClientesRoseli clientes={lojas} onAtualizar={carregarTudo} />
         )}
