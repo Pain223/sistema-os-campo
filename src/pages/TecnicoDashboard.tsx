@@ -25,6 +25,7 @@ import {
   Eye,
   Calendar,
   Play,
+  AlertCircle,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -191,6 +192,18 @@ export const TecnicoDashboard: React.FC = () => {
 
   const [enviando, setEnviando] = useState(false);
   const [codigoOsEnviada, setCodigoOsEnviada] = useState<string | null>(null);
+
+  const assinaturaValida = Boolean(
+    assinaturaDataUrl &&
+      assinaturaDataUrl.trim().startsWith('data:image/') &&
+      assinaturaDataUrl.length > 100
+  );
+  const podeEnviarOS = Boolean(
+    relatorioTexto.trim() &&
+      assinanteNome.trim() &&
+      assinanteDoc.trim() &&
+      assinaturaValida
+  );
 
   // Monitorar status online/offline
   useEffect(() => {
@@ -583,25 +596,31 @@ export const TecnicoDashboard: React.FC = () => {
       alert('Informe o nome e cargo/documento de quem recebeu o serviço na loja.');
       return;
     }
+    if (!assinaturaValida || !assinaturaDataUrl) {
+      alert(
+        'Não é possível lançar a OS sem a assinatura da pessoa responsável da loja. Peça para assinar no campo de assinatura.'
+      );
+      return;
+    }
 
     setEnviando(true);
     try {
       let assinaturaUrl: string | null = null;
 
-      if (assinaturaDataUrl) {
-        const blob = await dataUrlToBlob(assinaturaDataUrl);
-        const fileName = `assinaturas/${Date.now()}_${perfil.id}.png`;
-        const { error: upErr } = await supabase.storage
-          .from('evidencias-os')
-          .upload(fileName, blob, { contentType: 'image/png' });
+      const blob = await dataUrlToBlob(assinaturaDataUrl);
+      const fileName = `assinaturas/${Date.now()}_${perfil.id}.png`;
+      const { error: upErr } = await supabase.storage
+        .from('evidencias-os')
+        .upload(fileName, blob, { contentType: 'image/png' });
 
-        if (!upErr) {
-          const { data: pubData } = supabase.storage
-            .from('evidencias-os')
-            .getPublicUrl(fileName);
-          assinaturaUrl = pubData.publicUrl;
-        }
+      if (upErr) {
+        throw upErr;
       }
+
+      const { data: pubData } = supabase.storage
+        .from('evidencias-os')
+        .getPublicUrl(fileName);
+      assinaturaUrl = pubData.publicUrl;
 
       const { data: osCriada, error: osErr } = await supabase
         .from('ordens_servico')
@@ -1646,13 +1665,13 @@ export const TecnicoDashboard: React.FC = () => {
 
             <section className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-3">
               <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-                8. Validação e Assinatura da Loja
+                8. Validação e Assinatura da Loja (Obrigatória)
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <input
                   type="text"
                   required
-                  placeholder="Nome completo de quem recebeu"
+                  placeholder="Nome completo do responsável da loja *"
                   value={assinanteNome}
                   onChange={(e) => setAssinanteNome(e.target.value)}
                   className="px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
@@ -1660,22 +1679,32 @@ export const TecnicoDashboard: React.FC = () => {
                 <input
                   type="text"
                   required
-                  placeholder="Cargo ou CPF / Matrícula"
+                  placeholder="Cargo ou CPF / Matrícula *"
                   value={assinanteDoc}
                   onChange={(e) => setAssinanteDoc(e.target.value)}
                   className="px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm"
                 />
               </div>
               <SignaturePad onChange={setAssinaturaDataUrl} />
+              {!assinaturaValida && (
+                <p className="flex items-center gap-1.5 text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-3 py-2 rounded-xl">
+                  <AlertCircle className="w-4 h-4 shrink-0 text-amber-600" />
+                  A assinatura da pessoa responsável da loja é obrigatória para lançar a OS.
+                </p>
+              )}
             </section>
 
             <button
               type="submit"
-              disabled={enviando}
-              className="w-full py-4 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-extrabold rounded-2xl shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-2 text-base transition"
+              disabled={enviando || !podeEnviarOS}
+              className="w-full py-4 bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed disabled:shadow-none text-white font-extrabold rounded-2xl shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-2 text-base transition"
             >
               <Send className="w-5 h-5" />
-              {enviando ? 'Enviando Ordem de Serviço...' : 'Finalizar e Enviar Relatório'}
+              {enviando
+                ? 'Enviando Ordem de Serviço...'
+                : !podeEnviarOS
+                ? 'Assinatura e dados do responsável obrigatórios'
+                : 'Finalizar e Enviar Relatório'}
             </button>
           </form>
         )}
