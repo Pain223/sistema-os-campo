@@ -24,6 +24,7 @@ import {
   Calendar,
   Users,
   ShieldCheck,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -40,10 +41,12 @@ import {
   registrarLog,
   TipoEventoAuditoria,
 } from '../lib/auditoria';
+import { isEmailPlanilhasRoseli } from '../lib/permissoes';
 import { ModalComprovanteOS } from '../components/shared/ModalComprovanteOS';
 import { ModalEditarOS, OrdemServicoEditavel } from '../components/shared/ModalEditarOS';
 import { AgendaAdmin } from '../components/admin/AgendaAdmin';
 import { EquipeAdmin } from '../components/admin/EquipeAdmin';
+import { PlanilhasClientesRoseli } from '../components/admin/PlanilhasClientesRoseli';
 
 interface LojaExpandida extends Loja {
   razao_social?: string | null;
@@ -119,6 +122,7 @@ const EVENTO_BADGE: Record<TipoEventoAuditoria, { label: string; badgeClass: str
 export const AdminDashboard: React.FC = () => {
   const { session, perfil, signOut } = useAuth();
   const podeVerAuditoria = isEmailAuditoriaAutorizado(session?.user?.email);
+  const podeUsarPlanilhasRoseli = isEmailPlanilhasRoseli(session?.user?.email);
 
   const [abaAtiva, setAbaAtiva] = useState<
     | 'relatorios'
@@ -130,6 +134,7 @@ export const AdminDashboard: React.FC = () => {
     | 'insumos'
     | 'checklists'
     | 'auditoria'
+    | 'planilhas_roseli'
   >('relatorios');
 
   const [ordens, setOrdens] = useState<OrdemServicoExpandida[]>([]);
@@ -289,6 +294,12 @@ export const AdminDashboard: React.FC = () => {
       carregarLogsAuditoria();
     }
   }, [abaAtiva, podeVerAuditoria]);
+
+  useEffect(() => {
+    if (abaAtiva === 'planilhas_roseli' && !podeUsarPlanilhasRoseli) {
+      setAbaAtiva('relatorios');
+    }
+  }, [abaAtiva, podeUsarPlanilhasRoseli]);
 
   // --- AÇÕES DE LOJAS / CLIENTES ---
   const cadastrarLoja = async (e: React.FormEvent) => {
@@ -744,6 +755,20 @@ export const AdminDashboard: React.FC = () => {
             >
               <ListChecks className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> Checklists
             </button>
+
+            {podeUsarPlanilhasRoseli && (
+              <button
+                type="button"
+                onClick={() => setAbaAtiva('planilhas_roseli')}
+                className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-lg text-[11px] sm:text-xs font-bold whitespace-nowrap shrink-0 transition ${
+                  abaAtiva === 'planilhas_roseli'
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-emerald-300 hover:text-white'
+                }`}
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5 sm:w-4 sm:h-4" /> Planilhas Clientes
+              </button>
+            )}
 
             {podeVerAuditoria && (
               <button
@@ -1769,6 +1794,11 @@ export const AdminDashboard: React.FC = () => {
                 ))}
             </div>
           </div>
+        )}
+
+        {/* ================= ABA PLANILHAS CLIENTES (EXCLUSIVO roseli@arconvenience.com) ================= */}
+        {abaAtiva === 'planilhas_roseli' && podeUsarPlanilhasRoseli && (
+          <PlanilhasClientesRoseli clientes={lojas} onAtualizar={carregarTudo} />
         )}
 
         {/* ================= ABA 7: AUDITORIA E LOGS (EXCLUSIVO mb4571339@gmail.com) ================= */}
