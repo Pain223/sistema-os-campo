@@ -59,6 +59,7 @@ interface LojaAparelho {
   setor_id?: string | null;
   nome: string;
   marca_modelo?: string | null;
+  potencia_btus?: string | null;
   quantidade: number;
   numero_serie?: string | null;
   patrimonio?: string | null;
@@ -107,6 +108,20 @@ const FRASES_RAPIDAS = [
   'Limpeza e organização concluídas.',
   'Validado junto ao gerente da loja.',
 ];
+
+const SUGESTOES_BTUS = [
+  '9.000 BTUs',
+  '12.000 BTUs',
+  '18.000 BTUs',
+  '24.000 BTUs',
+  '36.000 BTUs',
+  '60.000 BTUs',
+];
+
+function formatarDescricaoEquipamento(ap: LojaAparelho): string {
+  const partes = [ap.marca_modelo, ap.potencia_btus].filter(Boolean);
+  return partes.join(' • ');
+}
 
 function formatarDataCurtaBR(isoDate: string): string {
   const [ano, mes, dia] = isoDate.split('-');
@@ -171,6 +186,7 @@ export const TecnicoDashboard: React.FC = () => {
   const [mostraNovoAparelho, setMostraNovoAparelho] = useState(false);
   const [novoAparelhoNome, setNovoAparelhoNome] = useState('');
   const [novoAparelhoModelo, setNovoAparelhoModelo] = useState('');
+  const [novoAparelhoBtus, setNovoAparelhoBtus] = useState('');
   const [novoAparelhoQtd, setNovoAparelhoQtd] = useState<number>(1);
   const [novoAparelhoSerie, setNovoAparelhoSerie] = useState('');
 
@@ -421,7 +437,12 @@ export const TecnicoDashboard: React.FC = () => {
       .select()
       .single();
 
-    if (!error && data) {
+    if (error) {
+      alert(`Não foi possível cadastrar o cliente: ${error.message}`);
+      return;
+    }
+
+    if (data) {
       setLojas((prev) => [...prev, data].sort((a, b) => a.nome.localeCompare(b.nome)));
       registrarLog({
         evento: 'create',
@@ -451,7 +472,7 @@ export const TecnicoDashboard: React.FC = () => {
 
     if (error) {
       alert(
-        'Não foi possível remover esta loja. Verifique se ela já possui Ordens de Serviço vinculadas ou tente novamente.'
+        `Não foi possível remover esta loja: ${error.message}`
       );
       return;
     }
@@ -476,7 +497,12 @@ export const TecnicoDashboard: React.FC = () => {
       .select()
       .single();
 
-    if (!error && data) {
+    if (error) {
+      alert(`Não foi possível criar o setor: ${error.message}`);
+      return;
+    }
+
+    if (data) {
       const novo = data as LojaSetor;
       setSetoresLoja((prev) => [...prev, novo]);
       setSetorSelecionadoId(novo.id);
@@ -493,6 +519,11 @@ export const TecnicoDashboard: React.FC = () => {
 
   const criarAparelhoRapido = async () => {
     if (!lojaSelecionada || !novoAparelhoNome.trim()) return;
+
+    const btusLimpo = novoAparelhoBtus.trim();
+    const btusFormatado =
+      btusLimpo && !/btu/i.test(btusLimpo) ? `${btusLimpo} BTUs` : btusLimpo || null;
+
     const { data, error } = await supabase
       .from('loja_aparelhos')
       .insert({
@@ -500,24 +531,37 @@ export const TecnicoDashboard: React.FC = () => {
         setor_id: setorSelecionadoId || null,
         nome: novoAparelhoNome.trim(),
         marca_modelo: novoAparelhoModelo.trim() || null,
+        potencia_btus: btusFormatado,
         quantidade: Math.max(1, Number(novoAparelhoQtd) || 1),
         numero_serie: novoAparelhoSerie.trim() || null,
       })
       .select()
       .single();
 
-    if (!error && data) {
+    if (error) {
+      alert(`Não foi possível cadastrar o equipamento: ${error.message}`);
+      return;
+    }
+
+    if (data) {
       const novo = data as LojaAparelho;
       setAparelhosLoja((prev) => [...prev, novo]);
       setAparelhoSelecionadoId(novo.id);
       registrarLog({
         evento: 'create',
         modulo: 'aparelhos',
-        descricao: `Cadastrou em campo ${novo.quantidade}x "${novo.nome}" na loja "${lojaSelecionada.nome}".`,
-        detalhes: { aparelho_id: novo.id, loja_id: lojaSelecionada.id },
+        descricao: `Cadastrou em campo ${novo.quantidade}x "${novo.nome}"${
+          novo.marca_modelo ? ` (${novo.marca_modelo})` : ''
+        }${novo.potencia_btus ? ` • ${novo.potencia_btus}` : ''} na loja "${lojaSelecionada.nome}".`,
+        detalhes: {
+          aparelho_id: novo.id,
+          loja_id: lojaSelecionada.id,
+          potencia_btus: novo.potencia_btus,
+        },
       });
       setNovoAparelhoNome('');
       setNovoAparelhoModelo('');
+      setNovoAparelhoBtus('');
       setNovoAparelhoQtd(1);
       setNovoAparelhoSerie('');
       setMostraNovoAparelho(false);
@@ -531,19 +575,22 @@ export const TecnicoDashboard: React.FC = () => {
       .update({ quantidade: novaQtd })
       .eq('id', ap.id);
 
-    if (!error) {
-      setAparelhosLoja((prev) =>
-        prev.map((item) => (item.id === ap.id ? { ...item, quantidade: novaQtd } : item))
-      );
-      registrarLog({
-        evento: 'update',
-        modulo: 'aparelhos',
-        descricao: `Alterou em campo a quantidade de "${ap.nome}" para ${novaQtd}x${
-          lojaSelecionada ? ` na loja "${lojaSelecionada.nome}"` : ''
-        }.`,
-        detalhes: { aparelho_id: ap.id, quantidade_nova: novaQtd },
-      });
+    if (error) {
+      alert(`Não foi possível atualizar a quantidade: ${error.message}`);
+      return;
     }
+
+    setAparelhosLoja((prev) =>
+      prev.map((item) => (item.id === ap.id ? { ...item, quantidade: novaQtd } : item))
+    );
+    registrarLog({
+      evento: 'update',
+      modulo: 'aparelhos',
+      descricao: `Alterou em campo a quantidade de "${ap.nome}" para ${novaQtd}x${
+        lojaSelecionada ? ` na loja "${lojaSelecionada.nome}"` : ''
+      }.`,
+      detalhes: { aparelho_id: ap.id, quantidade_nova: novaQtd },
+    });
   };
 
   const toggleChecklistItem = (index: number) => {
@@ -1291,7 +1338,7 @@ export const TecnicoDashboard: React.FC = () => {
                     <div className="grid grid-cols-12 gap-2">
                       <input
                         type="text"
-                        placeholder="Equipamento (ex.: PDV, Ar-Cond.) *"
+                        placeholder="Equipamento (ex.: Split, PDV) *"
                         value={novoAparelhoNome}
                         onChange={(e) => setNovoAparelhoNome(e.target.value)}
                         className="col-span-8 px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white"
@@ -1306,14 +1353,29 @@ export const TecnicoDashboard: React.FC = () => {
                         className="col-span-4 px-2 py-2 rounded-lg border border-slate-300 text-xs bg-white text-center font-bold"
                       />
                     </div>
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                       <input
                         type="text"
-                        placeholder="Marca / Modelo *"
+                        placeholder="Modelo individual *"
                         value={novoAparelhoModelo}
                         onChange={(e) => setNovoAparelhoModelo(e.target.value)}
                         className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white"
                       />
+                      <div>
+                        <input
+                          type="text"
+                          list="sugestoes-btus-tecnico"
+                          placeholder="Potência BTUs (ex.: 12.000 BTUs)"
+                          value={novoAparelhoBtus}
+                          onChange={(e) => setNovoAparelhoBtus(e.target.value)}
+                          className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white"
+                        />
+                        <datalist id="sugestoes-btus-tecnico">
+                          {SUGESTOES_BTUS.map((btu) => (
+                            <option key={btu} value={btu} />
+                          ))}
+                        </datalist>
+                      </div>
                       <input
                         type="text"
                         placeholder="Nº de Série (opcional)"
@@ -1338,13 +1400,16 @@ export const TecnicoDashboard: React.FC = () => {
                       className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"
                     >
                       <option value="">Selecione o equipamento atendido (opcional)</option>
-                      {aparelhosFiltradosPorSetor.map((ap) => (
-                        <option key={ap.id} value={ap.id}>
-                          ({ap.quantidade || 1}x) {ap.nome}
-                          {ap.marca_modelo ? ` — ${ap.marca_modelo}` : ''}
-                          {ap.numero_serie ? ` (S/N: ${ap.numero_serie})` : ''}
-                        </option>
-                      ))}
+                      {aparelhosFiltradosPorSetor.map((ap) => {
+                        const infoTec = formatarDescricaoEquipamento(ap);
+                        return (
+                          <option key={ap.id} value={ap.id}>
+                            ({ap.quantidade || 1}x) {ap.nome}
+                            {infoTec ? ` — ${infoTec}` : ''}
+                            {ap.numero_serie ? ` (S/N: ${ap.numero_serie})` : ''}
+                          </option>
+                        );
+                      })}
                     </select>
 
                     {aparelhosLoja.length > 0 && (
@@ -1354,38 +1419,41 @@ export const TecnicoDashboard: React.FC = () => {
                           {aparelhosLoja.reduce((acc, a) => acc + (a.quantidade || 1), 0)} un.)
                         </p>
                         <div className="divide-y divide-slate-200">
-                          {aparelhosLoja.map((ap) => (
-                            <div
-                              key={ap.id}
-                              className="py-1.5 flex items-center justify-between gap-2 text-xs"
-                            >
-                              <div>
-                                <span className="font-extrabold text-emerald-700 mr-1.5">
-                                  {ap.quantidade || 1}x
-                                </span>
-                                <span className="font-bold text-slate-800">{ap.nome}</span>
-                                {ap.marca_modelo && (
-                                  <span className="text-slate-500"> • {ap.marca_modelo}</span>
-                                )}
+                          {aparelhosLoja.map((ap) => {
+                            const infoTec = formatarDescricaoEquipamento(ap);
+                            return (
+                              <div
+                                key={ap.id}
+                                className="py-1.5 flex items-center justify-between gap-2 text-xs"
+                              >
+                                <div className="min-w-0">
+                                  <span className="font-extrabold text-emerald-700 mr-1.5">
+                                    {ap.quantidade || 1}x
+                                  </span>
+                                  <span className="font-bold text-slate-800">{ap.nome}</span>
+                                  {infoTec && (
+                                    <span className="text-slate-500"> • {infoTec}</span>
+                                  )}
+                                </div>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={() => alterarQuantidadeAparelhoCampo(ap, -1)}
+                                    className="w-6 h-6 rounded bg-white border border-slate-300 font-bold text-slate-700"
+                                  >
+                                    -
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => alterarQuantidadeAparelhoCampo(ap, 1)}
+                                    className="w-6 h-6 rounded bg-white border border-slate-300 font-bold text-slate-700"
+                                  >
+                                    +
+                                  </button>
+                                </div>
                               </div>
-                              <div className="flex items-center gap-1 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={() => alterarQuantidadeAparelhoCampo(ap, -1)}
-                                  className="w-6 h-6 rounded bg-white border border-slate-300 font-bold text-slate-700"
-                                >
-                                  -
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => alterarQuantidadeAparelhoCampo(ap, 1)}
-                                  className="w-6 h-6 rounded bg-white border border-slate-300 font-bold text-slate-700"
-                                >
-                                  +
-                                </button>
-                              </div>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       </div>
                     )}
