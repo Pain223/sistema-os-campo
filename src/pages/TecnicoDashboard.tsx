@@ -62,7 +62,6 @@ interface LojaAparelho {
   potencia_btus?: string | null;
   quantidade: number;
   numero_serie?: string | null;
-  patrimonio?: string | null;
 }
 
 interface InsumoCatalogo {
@@ -471,9 +470,7 @@ export const TecnicoDashboard: React.FC = () => {
     setRemovendoLojaId(null);
 
     if (error) {
-      alert(
-        `Não foi possível remover esta loja: ${error.message}`
-      );
+      alert(`Não foi possível remover esta loja: ${error.message}`);
       return;
     }
 

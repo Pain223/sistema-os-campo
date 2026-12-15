@@ -78,7 +78,6 @@ interface LojaAparelho {
   potencia_btus?: string | null;
   quantidade: number;
   numero_serie?: string | null;
-  patrimonio?: string | null;
   observacoes?: string | null;
 }
 
@@ -203,7 +202,6 @@ export const AdminDashboard: React.FC = () => {
   const [novoAparelhoBtus, setNovoAparelhoBtus] = useState('');
   const [novoAparelhoQtd, setNovoAparelhoQtd] = useState<number>(1);
   const [novoAparelhoSerie, setNovoAparelhoSerie] = useState('');
-  const [novoAparelhoPatrimonio, setNovoAparelhoPatrimonio] = useState('');
   const [novoAparelhoSetorId, setNovoAparelhoSetorId] = useState('');
 
   // Formulário Insumos
@@ -462,7 +460,6 @@ export const AdminDashboard: React.FC = () => {
         potencia_btus: btusFormatado,
         quantidade: Math.max(1, Number(novoAparelhoQtd) || 1),
         numero_serie: novoAparelhoSerie.trim() || null,
-        patrimonio: novoAparelhoPatrimonio.trim() || null,
       })
       .select()
       .single();
@@ -492,7 +489,6 @@ export const AdminDashboard: React.FC = () => {
       setNovoAparelhoBtus('');
       setNovoAparelhoQtd(1);
       setNovoAparelhoSerie('');
-      setNovoAparelhoPatrimonio('');
       setNovoAparelhoSetorId('');
     }
   };
@@ -1336,7 +1332,7 @@ export const AdminDashboard: React.FC = () => {
                         </div>
 
                         <div className="grid grid-cols-12 gap-2">
-                          <div className="col-span-6">
+                          <div className="col-span-7">
                             <input
                               type="text"
                               list="sugestoes-btus-admin"
@@ -1356,14 +1352,7 @@ export const AdminDashboard: React.FC = () => {
                             placeholder="Nº de Série (opcional)"
                             value={novoAparelhoSerie}
                             onChange={(e) => setNovoAparelhoSerie(e.target.value)}
-                            className="col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
-                          />
-                          <input
-                            type="text"
-                            placeholder="Patrimônio"
-                            value={novoAparelhoPatrimonio}
-                            onChange={(e) => setNovoAparelhoPatrimonio(e.target.value)}
-                            className="col-span-3 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
+                            className="col-span-5 px-2.5 py-1.5 rounded-lg border border-slate-300 text-xs bg-white"
                           />
                         </div>
 
@@ -1415,11 +1404,13 @@ export const AdminDashboard: React.FC = () => {
                                       </span>
                                     )}
                                   </p>
-                                  <p className="text-[11px] text-slate-400">
-                                    {setorAp ? `Setor: ${setorAp.nome} • ` : ''}
-                                    {ap.numero_serie ? `S/N: ${ap.numero_serie} ` : ''}
-                                    {ap.patrimonio ? `• Pat.: ${ap.patrimonio}` : ''}
-                                  </p>
+                                  {(setorAp || ap.numero_serie) && (
+                                    <p className="text-[11px] text-slate-400">
+                                      {setorAp ? `Setor: ${setorAp.nome}` : ''}
+                                      {setorAp && ap.numero_serie ? ' • ' : ''}
+                                      {ap.numero_serie ? `S/N: ${ap.numero_serie}` : ''}
+                                    </p>
+                                  )}
                                 </div>
                                 <div className="flex items-center gap-1 shrink-0">
                                   <button
