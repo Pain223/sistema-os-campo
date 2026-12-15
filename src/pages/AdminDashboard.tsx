@@ -32,9 +32,12 @@ import {
   Clock,
   Send,
   AlertCircle,
+  Sun,
+  Moon,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
+import { useTheme } from '../contexts/ThemeContext';
 import {
   OrdemServico,
   Loja,
@@ -158,6 +161,7 @@ const FRASES_RAPIDAS = [
 
 export const AdminDashboard: React.FC = () => {
   const { session, perfil, signOut } = useAuth();
+  const { isDark, toggleTheme } = useTheme();
   const isAdmin = perfil?.role === 'admin';
   const emailLogado = (session?.user?.email || '').trim().toLowerCase();
   const podeVerAuditoria = isEmailAuditoriaAutorizado(session?.user?.email);
@@ -408,7 +412,6 @@ export const AdminDashboard: React.FC = () => {
     }
   }, [abaAtiva, podeUsarPlanilhasRoseli]);
 
-  // Atualiza checklist da Nova OS quando muda o tipo de serviço ou templates
   useEffect(() => {
     const itensPadrao = templates
       .filter((t) => t.tipo_servico === novaOsTipoServico)
@@ -995,7 +998,6 @@ export const AdminDashboard: React.FC = () => {
     return true;
   });
 
-  // Dados filtrados para o modal de Nova OS
   const setoresNovaOS = setores.filter((s) => s.loja_id === novaOsLojaId);
   const aparelhosNovaOS = aparelhos.filter((a) => {
     if (a.loja_id !== novaOsLojaId) return false;
@@ -1022,13 +1024,28 @@ export const AdminDashboard: React.FC = () => {
               </p>
             </div>
 
-            <button
-              type="button"
-              onClick={signOut}
-              className="lg:hidden inline-flex items-center gap-1 text-[11px] font-semibold text-slate-300 hover:text-white bg-slate-800 px-2.5 py-1.5 rounded-lg shrink-0"
-            >
-              <LogOut className="w-3.5 h-3.5" /> Sair
-            </button>
+            <div className="flex items-center gap-1.5 lg:hidden shrink-0">
+              <button
+                type="button"
+                onClick={toggleTheme}
+                title={isDark ? 'Ativar Modo Claro' : 'Ativar Modo Noturno'}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-200 hover:text-white bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 rounded-lg transition shrink-0"
+              >
+                {isDark ? (
+                  <Sun className="w-3.5 h-3.5 text-amber-400" />
+                ) : (
+                  <Moon className="w-3.5 h-3.5 text-blue-300" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={signOut}
+                className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-300 hover:text-white bg-slate-800 px-2.5 py-1.5 rounded-lg shrink-0"
+              >
+                <LogOut className="w-3.5 h-3.5" /> Sair
+              </button>
+            </div>
           </div>
 
           <nav className="flex items-center gap-1 sm:gap-1.5 bg-slate-800/90 p-1 rounded-xl overflow-x-auto lg:flex-wrap">
@@ -1150,13 +1167,34 @@ export const AdminDashboard: React.FC = () => {
             )}
           </nav>
 
-          <button
-            type="button"
-            onClick={signOut}
-            className="hidden lg:inline-flex items-center gap-1.5 text-xs font-semibold text-slate-300 hover:text-white bg-slate-800 px-3 py-2 rounded-xl shrink-0"
-          >
-            <LogOut className="w-4 h-4" /> Sair
-          </button>
+          <div className="hidden lg:flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              title={isDark ? 'Ativar Modo Claro' : 'Ativar Modo Noturno'}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-200 hover:text-white bg-slate-800 hover:bg-slate-700 px-3 py-2 rounded-xl transition shrink-0"
+            >
+              {isDark ? (
+                <>
+                  <Sun className="w-4 h-4 text-amber-400" />
+                  <span>Claro</span>
+                </>
+              ) : (
+                <>
+                  <Moon className="w-4 h-4 text-blue-300" />
+                  <span>Noturno</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={signOut}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-300 hover:text-white bg-slate-800 px-3 py-2 rounded-xl shrink-0"
+            >
+              <LogOut className="w-4 h-4" /> Sair
+            </button>
+          </div>
         </div>
       </header>
 
@@ -1512,7 +1550,6 @@ export const AdminDashboard: React.FC = () => {
               </div>
             </div>
 
-            {/* Prontuário Completo: Dados, Setores, Equipamentos (Qtd + Modelo + BTUs) e Histórico */}
             <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-6">
               {!lojaProntuario ? (
                 <div className="h-64 flex items-center justify-center text-sm text-slate-400 text-center">
@@ -1560,9 +1597,7 @@ export const AdminDashboard: React.FC = () => {
                     </button>
                   </div>
 
-                  {/* Setores e Equipamentos em 2 colunas */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {/* Bloco Setores */}
                     <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 space-y-3">
                       <h4 className="text-xs font-extrabold uppercase text-slate-700 flex items-center gap-1.5">
                         <Layers className="w-4 h-4 text-blue-600" /> Setores do Cliente (
@@ -1622,7 +1657,6 @@ export const AdminDashboard: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Bloco Equipamentos (Quantidade + Modelo Individual + BTUs) */}
                     <div className="p-4 rounded-xl border border-slate-200 bg-slate-50/60 space-y-3">
                       <h4 className="text-xs font-extrabold uppercase text-slate-700 flex items-center gap-1.5">
                         <Cpu className="w-4 h-4 text-emerald-600" /> Equipamentos da Unidade (
@@ -1770,7 +1804,6 @@ export const AdminDashboard: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Histórico de Atendimentos do Cliente / Equipamento */}
                   <div className="space-y-3 pt-2 border-t">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h4 className="text-sm font-extrabold text-slate-900">
@@ -2358,10 +2391,9 @@ export const AdminDashboard: React.FC = () => {
             </div>
 
             <form onSubmit={salvarNovaOS} className="overflow-y-auto p-5 space-y-5 flex-1">
-              {/* 1. Cliente, Técnico, Setor e Equipamento */}
               <div className="space-y-3">
                 <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-                  1. Cliente, Técnico e Equipamento
+1. Cliente, Técnico e Equipamento
                 </h4>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2454,10 +2486,9 @@ export const AdminDashboard: React.FC = () => {
                 </div>
               </div>
 
-              {/* 2. Tipo de Serviço */}
               <div className="space-y-2">
                 <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-                  2. Tipo de Serviço
+2. Tipo de Serviço
                 </h4>
                 <div className="grid grid-cols-2 gap-2">
                   {(Object.keys(SERVICO_LABELS) as TipoServico[]).map((tipo) => (
@@ -2477,10 +2508,9 @@ export const AdminDashboard: React.FC = () => {
                 </div>
               </div>
 
-              {/* 3. Checklist */}
               <div className="space-y-2">
                 <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-                  3. Checklist ({SERVICO_LABELS[novaOsTipoServico].label})
+3. Checklist ({SERVICO_LABELS[novaOsTipoServico].label})
                 </h4>
                 <div className="space-y-1.5">
                   {novaOsChecklist.map((item, idx) => (
@@ -2553,10 +2583,9 @@ export const AdminDashboard: React.FC = () => {
                 </div>
               </div>
 
-              {/* 4. Relatório */}
               <div className="space-y-2">
                 <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-                  4. Relatório Detalhado *
+4. Relatório Detalhado *
                 </h4>
                 <div className="flex flex-wrap gap-1.5">
                   {FRASES_RAPIDAS.map((frase) => (
@@ -2582,11 +2611,10 @@ export const AdminDashboard: React.FC = () => {
                 />
               </div>
 
-              {/* 5. Peças e Materiais */}
               {insumos.length > 0 && (
                 <div className="space-y-2">
                   <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-                    5. Peças e Materiais Utilizados
+5. Peças e Materiais Utilizados
                   </h4>
                   <div className="flex gap-1.5 overflow-x-auto pb-1">
                     {categoriasNovaOS.map((cat) => (
@@ -2667,7 +2695,6 @@ export const AdminDashboard: React.FC = () => {
                 </div>
               )}
 
-              {/* 6. Fotos */}
               <div className="space-y-2">
                 <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
                   <Camera className="w-3.5 h-3.5 text-purple-600" /> 6. Fotos (Antes e Depois)
@@ -2707,10 +2734,9 @@ export const AdminDashboard: React.FC = () => {
                 </div>
               </div>
 
-              {/* 7. Status */}
               <div className="space-y-2">
                 <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-                  7. Status da OS
+7. Status da OS
                 </h4>
                 <div className="grid grid-cols-2 gap-2">
                   <button
@@ -2749,10 +2775,9 @@ export const AdminDashboard: React.FC = () => {
                 )}
               </div>
 
-              {/* 8. Assinatura */}
               <div className="space-y-2">
                 <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
-                  8. Assinatura do Responsável *
+8. Assinatura do Responsável *
                 </h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <input
