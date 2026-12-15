@@ -17,7 +17,7 @@
 @media screen {
   html.dark body {
     background-color: #020617; /* slate-950 */
-    color: #f1f5f9; /* slate-100 */
+    color: #f8fafc; /* slate-50 */
     color-scheme: dark;
   }
 
@@ -26,24 +26,24 @@
   }
 
   html.dark .bg-white {
-    background-color: #0f172a !important; /* slate-900 */
+    background-color: #0b1220 !important;
   }
 
   html.dark .bg-slate-50,
   html.dark .bg-slate-50\/60,
   html.dark .bg-slate-50\/80 {
-    background-color: #1e293b !important; /* slate-800 */
+    background-color: #162033 !important;
   }
 
   html.dark .border-slate-200,
   html.dark .border-slate-300,
   html.dark .border-slate-100 {
-    border-color: #334155 !important; /* slate-700 */
+    border-color: #2c3b55 !important;
   }
 
   html.dark .divide-slate-100 > :not([hidden]) ~ :not([hidden]),
   html.dark .divide-y > :not([hidden]) ~ :not([hidden]) {
-    border-color: #1e293b !important;
+    border-color: #24324a !important;
   }
 
   html.dark .text-slate-900,
@@ -61,16 +61,22 @@
     color: #94a3b8 !important;
   }
 
+  /* Badges e etiquetas secundárias mais nítidas no escuro */
+  html.dark .bg-slate-200 {
+    background-color: #1e2d47 !important;
+    color: #e2e8f0 !important;
+  }
+
   html.dark input,
   html.dark select,
   html.dark textarea {
-    background-color: #0f172a !important;
+    background-color: #111b2e !important;
     color: #f8fafc !important;
-    border-color: #334155 !important;
+    border-color: #334666 !important;
   }
 
   html.dark input::placeholder,
   html.dark textarea::placeholder {
-    color: #64748b !important;
+    color: #7c8da8 !important;
   }
 }
