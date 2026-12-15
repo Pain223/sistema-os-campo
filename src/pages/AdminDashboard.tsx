@@ -158,6 +158,7 @@ const FRASES_RAPIDAS = [
 
 export const AdminDashboard: React.FC = () => {
   const { session, perfil, signOut } = useAuth();
+  const isAdmin = perfil?.role === 'admin';
   const emailLogado = (session?.user?.email || '').trim().toLowerCase();
   const podeVerAuditoria = isEmailAuditoriaAutorizado(session?.user?.email);
   const podeUsarPlanilhasRoseli =
@@ -203,6 +204,7 @@ export const AdminDashboard: React.FC = () => {
   const [osSelecionada, setOsSelecionada] = useState<OrdemServicoExpandida | null>(null);
   const [tecnicoModalOS, setTecnicoModalOS] = useState<Perfil | null>(null);
   const [osParaEditar, setOsParaEditar] = useState<OrdemServicoEditavel | null>(null);
+  const [excluindoOsId, setExcluindoOsId] = useState<string | null>(null);
   const [lojaProntuario, setLojaProntuario] = useState<LojaExpandida | null>(null);
   const [filtroAparelhoHistorico, setFiltroAparelhoHistorico] = useState<string>('todos');
 
@@ -275,6 +277,43 @@ export const AdminDashboard: React.FC = () => {
       os.perfis?.id === tec.id ||
       (Boolean(nomeTec) && nomeOs === nomeTec)
     );
+  };
+
+  const excluirOS = async (os: OrdemServicoExpandida) => {
+    if (!isAdmin) {
+      alert('Apenas usuários com perfil de administrador podem excluir Ordens de Serviço.');
+      return;
+    }
+
+    const codigo = formatarCodigoOS(os);
+    const confirmou = window.confirm(
+      `Deseja realmente excluir a ${codigo} (${os.lojas?.nome || 'Cliente'})? Essa ação não pode ser desfeita.`
+    );
+    if (!confirmou) return;
+
+    setExcluindoOsId(os.id);
+    const { error } = await supabase.from('ordens_servico').delete().eq('id', os.id);
+    setExcluindoOsId(null);
+
+    if (error) {
+      alert(`Não foi possível excluir a OS: ${error.message}`);
+      return;
+    }
+
+    setOrdens((prev) => prev.filter((item) => item.id !== os.id));
+    if (osSelecionada?.id === os.id) setOsSelecionada(null);
+    if (osParaEditar?.id === os.id) setOsParaEditar(null);
+
+    registrarLog({
+      evento: 'delete',
+      modulo: 'os',
+      descricao: `Excluiu a ${codigo} (${os.lojas?.nome || 'Cliente'}).`,
+      detalhes: {
+        os_id: os.id,
+        codigo_os: codigo,
+        loja_id: os.loja_id,
+      },
+    });
   };
 
   const carregarLogsAuditoria = async () => {
@@ -1290,17 +1329,30 @@ export const AdminDashboard: React.FC = () => {
                             <td className="py-3.5 px-4 text-right">
                               <div className="inline-flex items-center justify-end gap-1.5">
                                 <button
+                                  type="button"
                                   onClick={() => setOsParaEditar(os as OrdemServicoEditavel)}
                                   className="inline-flex items-center gap-1 text-xs font-bold text-amber-700 hover:bg-amber-50 px-2.5 py-1.5 rounded-lg transition"
                                 >
                                   <Pencil className="w-3.5 h-3.5" /> Editar
                                 </button>
                                 <button
+                                  type="button"
                                   onClick={() => setOsSelecionada(os)}
                                   className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-600 hover:bg-blue-50 px-3 py-1.5 rounded-lg transition"
                                 >
                                   <Eye className="w-4 h-4" /> Ver OS / PDF
                                 </button>
+                                {isAdmin && (
+                                  <button
+                                    type="button"
+                                    disabled={excluindoOsId === os.id}
+                                    onClick={() => excluirOS(os)}
+                                    title="Excluir OS (somente administrador)"
+                                    className="inline-flex items-center gap-1 text-xs font-bold text-red-600 hover:bg-red-50 disabled:opacity-50 px-2.5 py-1.5 rounded-lg transition"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" /> Excluir
+                                  </button>
+                                )}
                               </div>
                             </td>
                           </tr>
