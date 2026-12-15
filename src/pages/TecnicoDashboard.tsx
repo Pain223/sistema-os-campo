@@ -26,6 +26,7 @@ import {
   Calendar,
   Play,
   AlertCircle,
+  X,
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -149,6 +150,10 @@ export const TecnicoDashboard: React.FC = () => {
   const [catalogoInsumos, setCatalogoInsumos] = useState<InsumoCatalogo[]>(INSUMOS_FALLBACK);
   const [categoriaInsumoFiltro, setCategoriaInsumoFiltro] = useState<string>('Todas');
 
+  // Todos os setores e aparelhos para apoio no modal de Nova OS
+  const [todosSetores, setTodosSetores] = useState<LojaSetor[]>([]);
+  const [todosAparelhos, setTodosAparelhos] = useState<LojaAparelho[]>([]);
+
   // Agenda da Semana do Técnico
   const [agendaSemana, setAgendaSemana] = useState<AgendamentoSemana[]>([]);
   const [agendamentoEmExecucaoId, setAgendamentoEmExecucaoId] = useState<string | null>(null);
@@ -159,6 +164,28 @@ export const TecnicoDashboard: React.FC = () => {
   const [erroCarregarOS, setErroCarregarOS] = useState<string | null>(null);
   const [osParaEditar, setOsParaEditar] = useState<OrdemServicoEditavel | null>(null);
   const [osParaVisualizar, setOsParaVisualizar] = useState<OrdemServicoComprovante | null>(null);
+
+  // --- MODAL DE NOVA ORDEM DE SERVIÇO ---
+  const [mostrarNovaOS, setMostrarNovaOS] = useState(false);
+  const [novaOsLojaId, setNovaOsLojaId] = useState('');
+  const [novaOsSetorId, setNovaOsSetorId] = useState('');
+  const [novaOsAparelhoId, setNovaOsAparelhoId] = useState('');
+  const [novaOsInicioEm, setNovaOsInicioEm] = useState('');
+  const [novaOsTipoServico, setNovaOsTipoServico] = useState<TipoServico>('instalacao');
+  const [novaOsChecklist, setNovaOsChecklist] = useState<ChecklistItemMarcado[]>([]);
+  const [novaOsItemExtra, setNovaOsItemExtra] = useState('');
+  const [novaOsRelatorio, setNovaOsRelatorio] = useState('');
+  const [novaOsPecas, setNovaOsPecas] = useState<PecaUtilizada[]>([]);
+  const [novaOsPecaNome, setNovaOsPecaNome] = useState('');
+  const [novaOsCategoriaInsumo, setNovaOsCategoriaInsumo] = useState('Todas');
+  const [novaOsFotosAntes, setNovaOsFotosAntes] = useState<File[]>([]);
+  const [novaOsFotosDepois, setNovaOsFotosDepois] = useState<File[]>([]);
+  const [novaOsStatus, setNovaOsStatus] = useState<StatusOS>('concluido');
+  const [novaOsMotivoPendencia, setNovaOsMotivoPendencia] = useState('');
+  const [novaOsAssinanteNome, setNovaOsAssinanteNome] = useState('');
+  const [novaOsAssinanteDoc, setNovaOsAssinanteDoc] = useState('');
+  const [novaOsAssinaturaUrl, setNovaOsAssinaturaUrl] = useState<string | null>(null);
+  const [salvandoNovaOS, setSalvandoNovaOS] = useState(false);
 
   // Seleção e cadastro de Cliente / Loja
   const [buscaLoja, setBuscaLoja] = useState('');
@@ -189,7 +216,7 @@ export const TecnicoDashboard: React.FC = () => {
   const [novoAparelhoQtd, setNovoAparelhoQtd] = useState<number>(1);
   const [novoAparelhoSerie, setNovoAparelhoSerie] = useState('');
 
-  // Campos da Ordem de Serviço
+  // Campos da Ordem de Serviço em andamento
   const [inicioEm, setInicioEm] = useState<string>('');
   const [tipoServico, setTipoServico] = useState<TipoServico>('instalacao');
   const [checklist, setChecklist] = useState<ChecklistItemMarcado[]>([]);
@@ -286,6 +313,8 @@ export const TecnicoDashboard: React.FC = () => {
       { data: insumosData },
       { data: osAntigasData, error: osAntigasErr },
       { data: agendaData },
+      { data: setoresAll },
+      { data: aparelhosAll },
     ] = await Promise.all([
       supabase.from('lojas').select('*').order('nome'),
       supabase.from('checklist_templates').select('*').eq('ativo', true).order('ordem'),
@@ -308,6 +337,8 @@ export const TecnicoDashboard: React.FC = () => {
         .lte('data_agendada', fimSemanaISO)
         .order('data_agendada', { ascending: true })
         .order('hora_inicio', { ascending: true }),
+      supabase.from('loja_setores').select('*').order('nome'),
+      supabase.from('loja_aparelhos').select('*').order('nome'),
     ]);
 
     if (lojasData) setLojas(lojasData);
@@ -315,6 +346,8 @@ export const TecnicoDashboard: React.FC = () => {
     if (insumosData && insumosData.length > 0) {
       setCatalogoInsumos(insumosData as InsumoCatalogo[]);
     }
+    if (setoresAll) setTodosSetores(setoresAll as LojaSetor[]);
+    if (aparelhosAll) setTodosAparelhos(aparelhosAll as LojaAparelho[]);
     if (osAntigasErr) {
       console.error('Erro ao carregar OS:', osAntigasErr);
       setErroCarregarOS(osAntigasErr.message);
@@ -364,6 +397,17 @@ export const TecnicoDashboard: React.FC = () => {
   }, [tipoServico, templates]);
 
   useEffect(() => {
+    const itensPadrao = templates
+      .filter((t) => t.tipo_servico === novaOsTipoServico)
+      .map((t) => ({
+        descricao: t.descricao_item,
+        concluido: false,
+        personalizado: false,
+      }));
+    setNovaOsChecklist(itensPadrao);
+  }, [novaOsTipoServico, templates]);
+
+  useEffect(() => {
     if (!lojaSelecionada) return;
     const rascunho = {
       lojaSelecionada,
@@ -394,6 +438,189 @@ export const TecnicoDashboard: React.FC = () => {
     assinanteNome,
     assinanteDoc,
   ]);
+
+  const abrirModalNovaOS = async () => {
+    const [{ data: setoresAll }, { data: aparelhosAll }] = await Promise.all([
+      supabase.from('loja_setores').select('*').order('nome'),
+      supabase.from('loja_aparelhos').select('*').order('nome'),
+    ]);
+    if (setoresAll) setTodosSetores(setoresAll as LojaSetor[]);
+    if (aparelhosAll) setTodosAparelhos(aparelhosAll as LojaAparelho[]);
+
+    const lojaInicial = lojaSelecionada?.id || lojas[0]?.id || '';
+    const setorInicial = lojaSelecionada?.id ? setorSelecionadoId : '';
+    const aparelhoInicial = lojaSelecionada?.id ? aparelhoSelecionadoId : '';
+
+    setNovaOsLojaId(lojaInicial);
+    setNovaOsSetorId(setorInicial);
+    setNovaOsAparelhoId(aparelhoInicial);
+    setNovaOsInicioEm(new Date().toISOString());
+    setNovaOsTipoServico('instalacao');
+    setNovaOsItemExtra('');
+    setNovaOsRelatorio('');
+    setNovaOsPecas([]);
+    setNovaOsPecaNome('');
+    setNovaOsCategoriaInsumo('Todas');
+    setNovaOsFotosAntes([]);
+    setNovaOsFotosDepois([]);
+    setNovaOsStatus('concluido');
+    setNovaOsMotivoPendencia('');
+    setNovaOsAssinanteNome('');
+    setNovaOsAssinanteDoc('');
+    setNovaOsAssinaturaUrl(null);
+    setMostrarNovaOS(true);
+  };
+
+  const novaOsAssinaturaValida = Boolean(
+    novaOsAssinaturaUrl &&
+      novaOsAssinaturaUrl.trim().startsWith('data:image/') &&
+      novaOsAssinaturaUrl.length > 100
+  );
+
+  const novaOsPodeEnviar = Boolean(
+    novaOsLojaId &&
+      perfil?.id &&
+      novaOsRelatorio.trim() &&
+      novaOsAssinanteNome.trim() &&
+      novaOsAssinanteDoc.trim() &&
+      novaOsAssinaturaValida
+  );
+
+  const adicionarNovaOsPeca = (nome: string) => {
+    if (!nome.trim()) return;
+    setNovaOsPecas((prev) => {
+      const existente = prev.find((p) => p.nome.toLowerCase() === nome.trim().toLowerCase());
+      if (existente) {
+        return prev.map((p) =>
+          p.nome.toLowerCase() === nome.trim().toLowerCase()
+            ? { ...p, quantidade: p.quantidade + 1 }
+            : p
+        );
+      }
+      return [...prev, { nome: nome.trim(), quantidade: 1 }];
+    });
+    setNovaOsPecaNome('');
+  };
+
+  const alterarQtdNovaOsPeca = (index: number, delta: number) => {
+    setNovaOsPecas((prev) =>
+      prev
+        .map((p, i) => (i === index ? { ...p, quantidade: p.quantidade + delta } : p))
+        .filter((p) => p.quantidade > 0)
+    );
+  };
+
+  const salvarNovaOS = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!novaOsLojaId || !perfil) return;
+    if (!novaOsRelatorio.trim()) {
+      alert('Preencha o relatório descritivo da Ordem de Serviço.');
+      return;
+    }
+    if (!novaOsAssinanteNome.trim() || !novaOsAssinanteDoc.trim()) {
+      alert('Informe o nome e cargo/documento de quem recebeu o serviço na loja.');
+      return;
+    }
+    if (!novaOsAssinaturaValida || !novaOsAssinaturaUrl) {
+      alert('A assinatura da pessoa responsável da loja é obrigatória para lançar a OS.');
+      return;
+    }
+
+    setSalvandoNovaOS(true);
+    try {
+      const blob = await dataUrlToBlob(novaOsAssinaturaUrl);
+      const fileName = `assinaturas/${Date.now()}_${perfil.id}.png`;
+      const { error: upErr } = await supabase.storage
+        .from('evidencias-os')
+        .upload(fileName, blob, { contentType: 'image/png' });
+
+      if (upErr) throw upErr;
+
+      const { data: pubData } = supabase.storage
+        .from('evidencias-os')
+        .getPublicUrl(fileName);
+
+      const { data: osCriada, error: osErr } = await supabase
+        .from('ordens_servico')
+        .insert({
+          loja_id: novaOsLojaId,
+          setor_id: novaOsSetorId || null,
+          aparelho_id: novaOsAparelhoId || null,
+          tecnico_id: perfil.id,
+          tipo_servico: novaOsTipoServico,
+          status: novaOsStatus,
+          motivo_pendencia: novaOsStatus === 'pendente' ? novaOsMotivoPendencia : null,
+          inicio_em: novaOsInicioEm || new Date().toISOString(),
+          fim_em: new Date().toISOString(),
+          checklist_itens: novaOsChecklist,
+          relatorio_texto: novaOsRelatorio.trim(),
+          pecas_usadas: novaOsPecas,
+          assinante_nome: novaOsAssinanteNome.trim(),
+          assinante_doc: novaOsAssinanteDoc.trim(),
+          assinatura_url: pubData.publicUrl,
+        })
+        .select()
+        .single();
+
+      if (osErr || !osCriada) throw osErr;
+
+      const uploadFotos = async (arquivos: File[], tipo: 'antes' | 'depois') => {
+        for (const file of arquivos) {
+          const ext = file.name.split('.').pop() || 'jpg';
+          const path = `fotos/${osCriada.id}/${tipo}_${Date.now()}_${Math.random()
+            .toString(36)
+            .slice(2, 6)}.${ext}`;
+          const { error: fotoUpErr } = await supabase.storage
+            .from('evidencias-os')
+            .upload(path, file);
+
+          if (!fotoUpErr) {
+            const { data: pubUrl } = supabase.storage.from('evidencias-os').getPublicUrl(path);
+            await supabase.from('os_fotos').insert({
+              os_id: osCriada.id,
+              tipo,
+              url_publica: pubUrl.publicUrl,
+            });
+          }
+        }
+      };
+
+      await uploadFotos(novaOsFotosAntes, 'antes');
+      await uploadFotos(novaOsFotosDepois, 'depois');
+
+      const lojaNome = lojas.find((l) => l.id === novaOsLojaId)?.nome || 'Cliente';
+      const codigoGerado =
+        (osCriada as { codigo_os?: string }).codigo_os ||
+        `OS-${String(osCriada.numero_os).padStart(4, '0')}`;
+
+      registrarLog({
+        evento: 'create',
+        modulo: 'os',
+        descricao: `Criou a ${codigoGerado} (${SERVICO_LABELS[novaOsTipoServico].label} • ${
+          novaOsStatus === 'concluido' ? 'Concluído' : 'Pendente'
+        }) na loja "${lojaNome}".`,
+        detalhes: {
+          os_id: osCriada.id,
+          codigo_os: codigoGerado,
+          loja_id: novaOsLojaId,
+          status: novaOsStatus,
+        },
+      });
+
+      setMostrarNovaOS(false);
+      setCodigoOsEnviada(codigoGerado);
+      carregarDadosIniciais();
+      if (lojaSelecionada?.id === novaOsLojaId) {
+        carregarDetalhesDaLoja(novaOsLojaId);
+      }
+      setTimeout(() => setCodigoOsEnviada(null), 6000);
+    } catch (err) {
+      console.error(err);
+      alert('Erro ao salvar a OS. Verifique sua conexão e tente novamente.');
+    } finally {
+      setSalvandoNovaOS(false);
+    }
+  };
 
   const selecionarLoja = (loja: Loja) => {
     setLojaSelecionada(loja);
@@ -502,6 +729,7 @@ export const TecnicoDashboard: React.FC = () => {
     if (data) {
       const novo = data as LojaSetor;
       setSetoresLoja((prev) => [...prev, novo]);
+      setTodosSetores((prev) => [...prev, novo]);
       setSetorSelecionadoId(novo.id);
       registrarLog({
         evento: 'create',
@@ -543,6 +771,7 @@ export const TecnicoDashboard: React.FC = () => {
     if (data) {
       const novo = data as LojaAparelho;
       setAparelhosLoja((prev) => [...prev, novo]);
+      setTodosAparelhos((prev) => [...prev, novo]);
       setAparelhoSelecionadoId(novo.id);
       registrarLog({
         evento: 'create',
@@ -578,6 +807,9 @@ export const TecnicoDashboard: React.FC = () => {
     }
 
     setAparelhosLoja((prev) =>
+      prev.map((item) => (item.id === ap.id ? { ...item, quantidade: novaQtd } : item))
+    );
+    setTodosAparelhos((prev) =>
       prev.map((item) => (item.id === ap.id ? { ...item, quantidade: novaQtd } : item))
     );
     registrarLog({
@@ -789,10 +1021,22 @@ export const TecnicoDashboard: React.FC = () => {
   });
 
   const categoriasInsumos = ['Todas', ...Array.from(new Set(catalogoInsumos.map((i) => i.categoria)))];
+  const categoriasNovaOS = categoriasInsumos;
   const insumosFiltrados =
     categoriaInsumoFiltro === 'Todas'
       ? catalogoInsumos
       : catalogoInsumos.filter((i) => i.categoria === categoriaInsumoFiltro);
+
+  const setoresNovaOS = todosSetores.filter((s) => s.loja_id === novaOsLojaId);
+  const aparelhosNovaOS = todosAparelhos.filter((a) => {
+    if (a.loja_id !== novaOsLojaId) return false;
+    if (novaOsSetorId && a.setor_id && a.setor_id !== novaOsSetorId) return false;
+    return true;
+  });
+  const insumosNovaOS =
+    novaOsCategoriaInsumo === 'Todas'
+      ? catalogoInsumos
+      : catalogoInsumos.filter((i) => i.categoria === novaOsCategoriaInsumo);
 
   const aparelhosFiltradosPorSetor = setorSelecionadoId
     ? aparelhosLoja.filter((a) => !a.setor_id || a.setor_id === setorSelecionadoId)
@@ -954,19 +1198,28 @@ export const TecnicoDashboard: React.FC = () => {
               )}
             </section>
 
-            {/* Seleção de Cliente / Loja */}
+            {/* Seleção de Cliente / Loja + Botão Nova OS */}
             <section className="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="font-extrabold text-slate-900 flex items-center gap-2">
                   <Store className="w-5 h-5 text-blue-600" /> Selecione o Cliente / Loja
                 </h2>
-                <button
-                  type="button"
-                  onClick={() => setMostraNovaLoja(!mostraNovaLoja)}
-                  className="inline-flex items-center gap-1 text-xs font-bold bg-blue-50 text-blue-700 hover:bg-blue-100 px-3 py-1.5 rounded-xl transition"
-                >
-                  <Plus className="w-4 h-4" /> Novo Cliente
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={abrirModalNovaOS}
+                    className="inline-flex items-center gap-1 text-xs font-extrabold bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-xl shadow-sm transition"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Nova OS
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMostraNovaLoja(!mostraNovaLoja)}
+                    className="inline-flex items-center gap-1 text-xs font-bold bg-blue-50 text-blue-700 hover:bg-blue-100 px-3 py-1.5 rounded-xl transition"
+                  >
+                    <Plus className="w-4 h-4" /> Novo Cliente
+                  </button>
+                </div>
               </div>
 
               {mostraNovaLoja ? (
@@ -1183,16 +1436,25 @@ export const TecnicoDashboard: React.FC = () => {
                   <h2 className="font-extrabold text-lg leading-snug">{lojaSelecionada.nome}</h2>
                   <p className="text-xs text-blue-100">{lojaSelecionada.endereco}</p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLojaSelecionada(null);
-                    setAgendamentoEmExecucaoId(null);
-                  }}
-                  className="text-xs bg-blue-700 hover:bg-blue-800 px-3 py-1.5 rounded-xl font-semibold shrink-0"
-                >
-                  Trocar
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={abrirModalNovaOS}
+                    className="text-xs bg-emerald-600 hover:bg-emerald-700 px-3 py-1.5 rounded-xl font-bold"
+                  >
+                    + Nova OS
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setLojaSelecionada(null);
+                      setAgendamentoEmExecucaoId(null);
+                    }}
+                    className="text-xs bg-blue-700 hover:bg-blue-800 px-3 py-1.5 rounded-xl font-semibold"
+                  >
+                    Trocar
+                  </button>
+                </div>
               </div>
 
               {historicoLoja.length > 0 && (
@@ -1774,6 +2036,443 @@ export const TecnicoDashboard: React.FC = () => {
           </form>
         )}
       </main>
+
+      {/* ================= MODAL NOVA ORDEM DE SERVIÇO ================= */}
+      {mostrarNovaOS && (
+        <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
+          <div className="bg-white rounded-2xl max-w-2xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden border border-slate-200">
+            <div className="bg-slate-900 text-white px-5 py-4 flex items-center justify-between gap-3 shrink-0">
+              <div>
+                <span className="text-[11px] uppercase tracking-wider text-blue-400 font-bold">
+                  Lançamento em Campo
+                </span>
+                <h3 className="text-base font-extrabold">Nova Ordem de Serviço</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMostrarNovaOS(false)}
+                className="p-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={salvarNovaOS} className="overflow-y-auto p-5 space-y-5 flex-1">
+              <div className="space-y-3">
+                <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
+                  1. Cliente, Setor e Equipamento
+                </h4>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Cliente / Loja *
+                  </label>
+                  <select
+                    required
+                    value={novaOsLojaId}
+                    onChange={(e) => {
+                      setNovaOsLojaId(e.target.value);
+                      setNovaOsSetorId('');
+                      setNovaOsAparelhoId('');
+                    }}
+                    className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"
+                  >
+                    <option value="">Selecione o cliente...</option>
+                    {lojas.map((l) => (
+                      <option key={l.id} value={l.id}>
+                        {l.nome}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Setor (opcional)
+                    </label>
+                    <select
+                      value={novaOsSetorId}
+                      onChange={(e) => {
+                        setNovaOsSetorId(e.target.value);
+                        setNovaOsAparelhoId('');
+                      }}
+                      className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"
+                    >
+                      <option value="">Sem setor específico</option>
+                      {setoresNovaOS.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.nome}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-bold text-slate-700 mb-1">
+                      Equipamento (opcional)
+                    </label>
+                    <select
+                      value={novaOsAparelhoId}
+                      onChange={(e) => setNovaOsAparelhoId(e.target.value)}
+                      className="w-full px-3 py-2.5 rounded-xl border border-slate-300 text-sm bg-white"
+                    >
+                      <option value="">Sem equipamento específico</option>
+                      {aparelhosNovaOS.map((ap) => {
+                        const infoTec = formatarDescricaoEquipamento(ap);
+                        return (
+                          <option key={ap.id} value={ap.id}>
+                            ({ap.quantidade || 1}x) {ap.nome}
+                            {infoTec ? ` — ${infoTec}` : ''}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
+                  2. Tipo de Serviço
+                </h4>
+                <div className="grid grid-cols-2 gap-2">
+                  {(Object.keys(SERVICO_LABELS) as TipoServico[]).map((tipo) => (
+                    <button
+                      key={tipo}
+                      type="button"
+                      onClick={() => setNovaOsTipoServico(tipo)}
+                      className={`py-2.5 px-3 rounded-xl border-2 text-xs font-bold transition ${
+                        novaOsTipoServico === tipo
+                          ? SERVICO_LABELS[tipo].borderClass
+                          : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      {SERVICO_LABELS[tipo].label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
+                  3. Checklist ({SERVICO_LABELS[novaOsTipoServico].label})
+                </h4>
+                <div className="space-y-1.5">
+                  {novaOsChecklist.map((item, idx) => (
+                    <button
+                      key={idx}
+                      type="button"
+                      onClick={() =>
+                        setNovaOsChecklist((prev) =>
+                          prev.map((it, i) =>
+                            i === idx ? { ...it, concluido: !it.concluido } : it
+                          )
+                        )
+                      }
+                      className={`w-full flex items-center gap-2.5 p-2.5 rounded-xl border text-left text-xs transition ${
+                        item.concluido
+                          ? 'bg-emerald-50/70 border-emerald-300 text-slate-900 font-semibold'
+                          : 'bg-slate-50 border-slate-200 text-slate-600'
+                      }`}
+                    >
+                      {item.concluido ? (
+                        <CheckSquare className="w-4 h-4 text-emerald-600 shrink-0" />
+                      ) : (
+                        <Square className="w-4 h-4 text-slate-400 shrink-0" />
+                      )}
+                      <span>{item.descricao}</span>
+                    </button>
+                  ))}
+                </div>
+                <div className="flex gap-2 pt-1">
+                  <input
+                    type="text"
+                    placeholder="+ Adicionar item ao checklist desta OS..."
+                    value={novaOsItemExtra}
+                    onChange={(e) => setNovaOsItemExtra(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        if (!novaOsItemExtra.trim()) return;
+                        setNovaOsChecklist((prev) => [
+                          ...prev,
+                          {
+                            descricao: novaOsItemExtra.trim(),
+                            concluido: true,
+                            personalizado: true,
+                          },
+                        ]);
+                        setNovaOsItemExtra('');
+                      }
+                    }}
+                    className="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!novaOsItemExtra.trim()) return;
+                      setNovaOsChecklist((prev) => [
+                        ...prev,
+                        {
+                          descricao: novaOsItemExtra.trim(),
+                          concluido: true,
+                          personalizado: true,
+                        },
+                      ]);
+                      setNovaOsItemExtra('');
+                    }}
+                    className="px-3.5 py-2 bg-slate-900 text-white text-xs font-bold rounded-xl"
+                  >
+                    Adicionar
+                  </button>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
+                  4. Relatório Detalhado *
+                </h4>
+                <div className="flex flex-wrap gap-1.5">
+                  {FRASES_RAPIDAS.map((frase) => (
+                    <button
+                      key={frase}
+                      type="button"
+                      onClick={() =>
+                        setNovaOsRelatorio((prev) => (prev ? `${prev} ${frase}` : frase))
+                      }
+                      className="text-[11px] bg-slate-100 hover:bg-blue-50 hover:text-blue-700 text-slate-600 px-2.5 py-1 rounded-lg border border-slate-200 transition"
+                    >
+                      + {frase}
+                    </button>
+                  ))}
+                </div>
+                <textarea
+                  rows={3}
+                  required
+                  placeholder="Descreva o serviço executado, diagnóstico e observações..."
+                  value={novaOsRelatorio}
+                  onChange={(e) => setNovaOsRelatorio(e.target.value)}
+                  className="w-full p-3 rounded-xl border border-slate-300 text-sm"
+                />
+              </div>
+
+              <div className="space-y-2">
+                <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
+                  5. Peças e Materiais Utilizados
+                </h4>
+                <div className="flex gap-1.5 overflow-x-auto pb-1">
+                  {categoriasNovaOS.map((cat) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setNovaOsCategoriaInsumo(cat)}
+                      className={`text-[11px] px-2.5 py-1 rounded-full font-bold whitespace-nowrap border ${
+                        novaOsCategoriaInsumo === cat
+                          ? 'bg-slate-900 text-white border-slate-900'
+                          : 'bg-slate-50 text-slate-600 border-slate-200'
+                      }`}
+                    >
+                      {cat}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+                  {insumosNovaOS.map((ins) => (
+                    <button
+                      key={ins.id}
+                      type="button"
+                      onClick={() => adicionarNovaOsPeca(ins.nome)}
+                      className="text-xs bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-200 px-2.5 py-1 rounded-lg font-medium"
+                    >
+                      + {ins.nome}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    placeholder="Outra peça ou material..."
+                    value={novaOsPecaNome}
+                    onChange={(e) => setNovaOsPecaNome(e.target.value)}
+                    className="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => adicionarNovaOsPeca(novaOsPecaNome)}
+                    className="px-3.5 py-2 bg-slate-800 text-white text-xs font-bold rounded-xl"
+                  >
+                    Incluir
+                  </button>
+                </div>
+
+                {novaOsPecas.length > 0 && (
+                  <div className="divide-y border rounded-xl overflow-hidden">
+                    {novaOsPecas.map((p, idx) => (
+                      <div
+                        key={idx}
+                        className="flex items-center justify-between px-3 py-2 bg-slate-50 text-xs"
+                      >
+                        <span className="font-medium text-slate-800">{p.nome}</span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => alterarQtdNovaOsPeca(idx, -1)}
+                            className="w-6 h-6 rounded bg-white border font-bold"
+                          >
+                            -
+                          </button>
+                          <span className="w-5 text-center font-bold">{p.quantidade}</span>
+                          <button
+                            type="button"
+                            onClick={() => alterarQtdNovaOsPeca(idx, 1)}
+                            className="w-6 h-6 rounded bg-white border font-bold"
+                          >
+                            +
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
+                  <Camera className="w-3.5 h-3.5 text-purple-600" /> 6. Fotos (Antes e Depois)
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <label className="border-2 border-dashed border-slate-300 rounded-xl p-3 text-center cursor-pointer hover:bg-slate-50">
+                    <span className="block text-xs font-bold text-slate-700">Fotos do ANTES</span>
+                    <span className="block text-[11px] text-slate-400">
+                      {novaOsFotosAntes.length > 0
+                        ? `${novaOsFotosAntes.length} foto(s)`
+                        : 'Selecionar fotos'}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      capture="environment"
+                      onChange={(e) => setNovaOsFotosAntes(Array.from(e.target.files || []))}
+                      className="hidden"
+                    />
+                  </label>
+
+                  <label className="border-2 border-dashed border-slate-300 rounded-xl p-3 text-center cursor-pointer hover:bg-slate-50">
+                    <span className="block text-xs font-bold text-slate-700">Fotos do DEPOIS</span>
+                    <span className="block text-[11px] text-slate-400">
+                      {novaOsFotosDepois.length > 0
+                        ? `${novaOsFotosDepois.length} foto(s)`
+                        : 'Selecionar fotos'}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      capture="environment"
+                      onChange={(e) => setNovaOsFotosDepois(Array.from(e.target.files || []))}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
+                  7. Status da OS
+                </h4>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setNovaOsStatus('concluido')}
+                    className={`py-2.5 px-3 rounded-xl border-2 text-xs font-bold flex items-center justify-center gap-1.5 ${
+                      novaOsStatus === 'concluido'
+                        ? 'border-emerald-600 bg-emerald-50 text-emerald-900'
+                        : 'border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    <CheckCircle2 className="w-4 h-4" /> Concluído
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNovaOsStatus('pendente')}
+                    className={`py-2.5 px-3 rounded-xl border-2 text-xs font-bold flex items-center justify-center gap-1.5 ${
+                      novaOsStatus === 'pendente'
+                        ? 'border-red-600 bg-red-50 text-red-900'
+                        : 'border-slate-200 text-slate-600'
+                    }`}
+                  >
+                    <Clock className="w-4 h-4" /> Pendente / Retorno
+                  </button>
+                </div>
+
+                {novaOsStatus === 'pendente' && (
+                  <input
+                    type="text"
+                    required
+                    placeholder="Motivo da pendência..."
+                    value={novaOsMotivoPendencia}
+                    onChange={(e) => setNovaOsMotivoPendencia(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-red-300 bg-red-50/40 text-xs"
+                  />
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <h4 className="text-xs font-extrabold uppercase tracking-wider text-slate-500">
+                  8. Assinatura do Responsável *
+                </h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    required
+                    placeholder="Nome do responsável *"
+                    value={novaOsAssinanteNome}
+                    onChange={(e) => setNovaOsAssinanteNome(e.target.value)}
+                    className="px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                  />
+                  <input
+                    type="text"
+                    required
+                    placeholder="Cargo ou CPF / Matrícula *"
+                    value={novaOsAssinanteDoc}
+                    onChange={(e) => setNovaOsAssinanteDoc(e.target.value)}
+                    className="px-3 py-2 rounded-xl border border-slate-300 text-xs"
+                  />
+                </div>
+                <SignaturePad onChange={setNovaOsAssinaturaUrl} />
+                {!novaOsAssinaturaValida && (
+                  <p className="flex items-center gap-1.5 text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-3 py-2 rounded-xl">
+                    <AlertCircle className="w-4 h-4 shrink-0 text-amber-600" />
+                    Assinatura obrigatória para salvar a Ordem de Serviço.
+                  </p>
+                )}
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t">
+                <button
+                  type="button"
+                  onClick={() => setMostrarNovaOS(false)}
+                  className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={salvandoNovaOS || !novaOsPodeEnviar}
+                  className="inline-flex items-center gap-1.5 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-300 disabled:text-slate-500 text-white text-xs font-extrabold shadow-sm transition"
+                >
+                  <Send className="w-4 h-4" />
+                  {salvandoNovaOS ? 'Salvando OS...' : 'Finalizar e Enviar Relatório'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {osParaEditar && (
         <ModalEditarOS
