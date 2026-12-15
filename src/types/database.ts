@@ -15,10 +15,48 @@ export interface Perfil {
 export interface Loja {
   id: string;
   nome: string;
+  razao_social?: string | null;
   codigo_ou_cnpj?: string;
+  cnpj_cpf?: string | null;
   endereco: string;
+  telefone?: string | null;
   contato_local?: string;
+  email_contato?: string | null;
+  observacoes?: string | null;
+  criado_por?: string | null;
   criado_em: string;
+}
+
+export interface LojaSetor {
+  id: string;
+  loja_id: string;
+  nome: string;
+  descricao?: string | null;
+  criado_em?: string;
+}
+
+export interface LojaAparelho {
+  id: string;
+  loja_id: string;
+  setor_id?: string | null;
+  nome: string;
+  marca_modelo?: string | null;
+  potencia_btus?: string | null;
+  quantidade: number;
+  numero_serie?: string | null;
+  observacoes?: string | null;
+  ultima_manutencao_em?: string | null;
+  ultimo_tipo_servico?: TipoServico | null;
+  criado_em?: string;
+}
+
+export interface AparelhoCatalogo {
+  id: string;
+  nome: string;
+  marca_modelo?: string | null;
+  potencia_btus?: string | null;
+  observacoes_padrao?: string | null;
+  criado_em?: string;
 }
 
 export interface ChecklistTemplate {
