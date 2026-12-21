@@ -194,6 +194,10 @@ export const AdminDashboard: React.FC = () => {
   const [filtroStatus, setFiltroStatus] = useState<string>('todos');
   const [filtroTecnico, setFiltroTecnico] = useState<string>('todos');
 
+  // Pesquisa de Clientes / Lojas
+  const [buscaCliente, setBuscaCliente] = useState('');
+  const [mostrarBuscaCliente, setMostrarBuscaCliente] = useState(false);
+
   // Modais e seleções
   const [osSelecionada, setOsSelecionada] = useState<OrdemServicoExpandida | null>(null);
   const [tecnicoModalOS, setTecnicoModalOS] = useState<Perfil | null>(null);
@@ -233,6 +237,16 @@ export const AdminDashboard: React.FC = () => {
   const [novaLojaTelefone, setNovaLojaTelefone] = useState('');
   const [novaLojaEndereco, setNovaLojaEndereco] = useState('');
   const [novaLojaObs, setNovaLojaObs] = useState('');
+
+  // Edição de Cliente / Loja (somente admin)
+  const [editandoLojaId, setEditandoLojaId] = useState<string | null>(null);
+  const [editLojaNome, setEditLojaNome] = useState('');
+  const [editLojaRazao, setEditLojaRazao] = useState('');
+  const [editLojaCnpj, setEditLojaCnpj] = useState('');
+  const [editLojaTelefone, setEditLojaTelefone] = useState('');
+  const [editLojaEndereco, setEditLojaEndereco] = useState('');
+  const [editLojaObs, setEditLojaObs] = useState('');
+  const [salvandoLoja, setSalvandoLoja] = useState(false);
 
   // Formulário Novo Setor
   const [novoSetorNome, setNovoSetorNome] = useState('');
@@ -563,7 +577,6 @@ export const AdminDashboard: React.FC = () => {
 
       if (osErr || !osCriada) throw osErr;
 
-      // Atualiza automaticamente última manutenção/corretiva/limpeza do aparelho memorizado
       if (novaOsAparelhoId) {
         const agoraIso = new Date().toISOString();
         await supabase
@@ -678,6 +691,83 @@ export const AdminDashboard: React.FC = () => {
     }
   };
 
+  const iniciarEdicaoLoja = (loja: LojaExpandida) => {
+    if (!isAdmin) return;
+    setEditandoLojaId(loja.id);
+    setEditLojaNome(loja.nome || '');
+    setEditLojaRazao(loja.razao_social || '');
+    setEditLojaCnpj(loja.cnpj_cpf || '');
+    setEditLojaTelefone(loja.telefone || '');
+    setEditLojaEndereco(loja.endereco || '');
+    setEditLojaObs(loja.observacoes || '');
+  };
+
+  const cancelarEdicaoLoja = () => {
+    setEditandoLojaId(null);
+    setEditLojaNome('');
+    setEditLojaRazao('');
+    setEditLojaCnpj('');
+    setEditLojaTelefone('');
+    setEditLojaEndereco('');
+    setEditLojaObs('');
+  };
+
+  const salvarEdicaoLoja = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAdmin) {
+      alert('Apenas administradores podem editar os dados do cliente.');
+      return;
+    }
+    if (!editandoLojaId || !editLojaNome.trim() || !editLojaEndereco.trim()) return;
+
+    setSalvandoLoja(true);
+    const payload = {
+      nome: editLojaNome.trim(),
+      razao_social: editLojaRazao.trim() || null,
+      cnpj_cpf: editLojaCnpj.trim() || null,
+      telefone: editLojaTelefone.trim() || null,
+      endereco: editLojaEndereco.trim(),
+      observacoes: editLojaObs.trim() || null,
+    };
+
+    const { data, error } = await supabase
+      .from('lojas')
+      .update(payload)
+      .eq('id', editandoLojaId)
+      .select()
+      .single();
+
+    setSalvandoLoja(false);
+
+    if (error) {
+      alert(`Não foi possível atualizar o cliente: ${error.message}`);
+      return;
+    }
+
+    const atualizada = (data || {
+      ...(lojas.find((l) => l.id === editandoLojaId) || {}),
+      ...payload,
+    }) as LojaExpandida;
+
+    setLojas((prev) =>
+      prev
+        .map((l) => (l.id === editandoLojaId ? atualizada : l))
+        .sort((a, b) => a.nome.localeCompare(b.nome))
+    );
+    if (lojaProntuario?.id === editandoLojaId) {
+      setLojaProntuario(atualizada);
+    }
+
+    registrarLog({
+      evento: 'update',
+      modulo: 'lojas',
+      descricao: `Editou os dados do cliente/loja "${atualizada.nome}".`,
+      detalhes: { loja_id: atualizada.id, endereco: atualizada.endereco },
+    });
+
+    cancelarEdicaoLoja();
+  };
+
   const removerLoja = async (loja: LojaExpandida) => {
     const confirmou = window.confirm(
       `Deseja realmente excluir o cliente "${loja.nome}"? Todas as OS, setores e equipamentos vinculados a esta unidade serão apagados.`
@@ -692,7 +782,10 @@ export const AdminDashboard: React.FC = () => {
 
     setLojas((prev) => prev.filter((l) => l.id !== loja.id));
     setOrdens((prev) => prev.filter((o) => o.loja_id !== loja.id));
-    if (lojaProntuario?.id === loja.id) setLojaProntuario(null);
+    if (lojaProntuario?.id === loja.id) {
+      setLojaProntuario(null);
+      cancelarEdicaoLoja();
+    }
     registrarLog({
       evento: 'delete',
       modulo: 'lojas',
@@ -753,7 +846,7 @@ export const AdminDashboard: React.FC = () => {
     });
   };
 
-  // --- AÇÕES DE APARELHOS / EQUIPAMENTOS (MEMORIZAÇÃO + EDIÇÃO EM CORRETIVA/LIMPEZA) ---
+  // --- AÇÕES DE APARELHOS / EQUIPAMENTOS ---
   const preencherDoCatalogoMemorizado = (catalogoId: string) => {
     setCatalogoSelecionadoId(catalogoId);
     if (!catalogoId) return;
@@ -1124,6 +1217,18 @@ export const AdminDashboard: React.FC = () => {
     a.download = `relatorios-os-${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
   };
+
+  const lojasFiltradas = lojas.filter((loja) => {
+    const termo = buscaCliente.trim().toLowerCase();
+    if (!termo) return true;
+    return (
+      (loja.nome || '').toLowerCase().includes(termo) ||
+      (loja.razao_social || '').toLowerCase().includes(termo) ||
+      (loja.endereco || '').toLowerCase().includes(termo) ||
+      (loja.cnpj_cpf || '').toLowerCase().includes(termo) ||
+      (loja.telefone || '').toLowerCase().includes(termo)
+    );
+  });
 
   const ordensFiltradas = ordens.filter((os) => {
     const codigo = formatarCodigoOS(os).toLowerCase();
@@ -1599,17 +1704,63 @@ export const AdminDashboard: React.FC = () => {
         {abaAtiva === 'lojas' && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <h2 className="font-extrabold text-slate-900">
-                  Clientes / Lojas ({lojas.length})
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="font-extrabold text-slate-900 text-sm">
+                  Clientes / Lojas ({lojasFiltradas.length}
+                  {buscaCliente.trim() ? ` / ${lojas.length}` : ''})
                 </h2>
-                <button
-                  onClick={() => setMostrarFormLoja((v) => !v)}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl transition"
-                >
-                  <Plus className="w-3.5 h-3.5" /> Novo Cliente
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMostrarBuscaCliente((prev) => {
+                        const proximo = !prev;
+                        if (!proximo) setBuscaCliente('');
+                        return proximo;
+                      });
+                    }}
+                    title="Pesquisar cliente"
+                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-bold rounded-xl border transition ${
+                      mostrarBuscaCliente
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Search className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Buscar</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMostrarFormLoja((v) => !v)}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl transition"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Novo Cliente
+                  </button>
+                </div>
               </div>
+
+              {mostrarBuscaCliente && (
+                <div className="relative">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                  <input
+                    type="text"
+                    autoFocus
+                    placeholder="Pesquisar cliente por nome, endereço ou CNPJ..."
+                    value={buscaCliente}
+                    onChange={(e) => setBuscaCliente(e.target.value)}
+                    className="w-full pl-9 pr-14 py-2 rounded-xl border border-slate-300 text-xs bg-white focus:ring-2 focus:ring-blue-500 outline-none"
+                  />
+                  {buscaCliente && (
+                    <button
+                      type="button"
+                      onClick={() => setBuscaCliente('')}
+                      className="text-[11px] font-bold text-slate-400 hover:text-slate-700 absolute right-2.5 top-2.5"
+                    >
+                      Limpar
+                    </button>
+                  )}
+                </div>
+              )}
 
               {mostrarFormLoja && (
                 <form
@@ -1684,49 +1835,56 @@ export const AdminDashboard: React.FC = () => {
               )}
 
               <div className="divide-y max-h-[65vh] overflow-y-auto">
-                {lojas.map((loja) => {
-                  const totalVisitas = ordens.filter((o) => o.loja_id === loja.id).length;
-                  const totalEquip = aparelhos
-                    .filter((a) => a.loja_id === loja.id)
-                    .reduce((acc, a) => acc + (a.quantidade || 1), 0);
-                  return (
-                    <div
-                      key={loja.id}
-                      className={`py-3 px-3 rounded-xl transition flex items-center justify-between gap-2 ${
-                        lojaProntuario?.id === loja.id ? 'bg-blue-50' : 'hover:bg-slate-50'
-                      }`}
-                    >
-                      <button
-                        onClick={() => {
-                          setLojaProntuario(loja);
-                          setFiltroAparelhoHistorico('todos');
-                          cancelarEdicaoAparelho();
-                        }}
-                        className="flex-1 text-left"
+                {lojasFiltradas.length === 0 ? (
+                  <p className="py-8 text-center text-xs text-slate-400">
+                    Nenhum cliente encontrado para "{buscaCliente}".
+                  </p>
+                ) : (
+                  lojasFiltradas.map((loja) => {
+                    const totalVisitas = ordens.filter((o) => o.loja_id === loja.id).length;
+                    const totalEquip = aparelhos
+                      .filter((a) => a.loja_id === loja.id)
+                      .reduce((acc, a) => acc + (a.quantidade || 1), 0);
+                    return (
+                      <div
+                        key={loja.id}
+                        className={`py-3 px-3 rounded-xl transition flex items-center justify-between gap-2 ${
+                          lojaProntuario?.id === loja.id ? 'bg-blue-50' : 'hover:bg-slate-50'
+                        }`}
                       >
-                        <p className="font-bold text-sm text-slate-900">{loja.nome}</p>
-                        <p className="text-xs text-slate-500 line-clamp-1">{loja.endereco}</p>
-                        {totalEquip > 0 && (
-                          <p className="text-[11px] text-emerald-700 font-semibold mt-0.5">
-                            {totalEquip} equipamento(s) memorizado(s)
-                          </p>
-                        )}
-                      </button>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <span className="text-xs font-bold bg-slate-100 text-slate-700 px-2 py-1 rounded-lg">
-                          {totalVisitas} OS
-                        </span>
                         <button
-                          onClick={() => removerLoja(loja)}
-                          title="Excluir cliente"
-                          className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg"
+                          onClick={() => {
+                            setLojaProntuario(loja);
+                            setFiltroAparelhoHistorico('todos');
+                            cancelarEdicaoAparelho();
+                            cancelarEdicaoLoja();
+                          }}
+                          className="flex-1 text-left"
                         >
-                          <Trash2 className="w-4 h-4" />
+                          <p className="font-bold text-sm text-slate-900">{loja.nome}</p>
+                          <p className="text-xs text-slate-500 line-clamp-1">{loja.endereco}</p>
+                          {totalEquip > 0 && (
+                            <p className="text-[11px] text-emerald-700 font-semibold mt-0.5">
+                              {totalEquip} equipamento(s) memorizado(s)
+                            </p>
+                          )}
                         </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="text-xs font-bold bg-slate-100 text-slate-700 px-2 py-1 rounded-lg">
+                            {totalVisitas} OS
+                          </span>
+                          <button
+                            onClick={() => removerLoja(loja)}
+                            title="Excluir cliente"
+                            className="p-1.5 text-slate-400 hover:text-red-600 rounded-lg"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  );
-                })}
+                    );
+                  })
+                )}
               </div>
             </div>
 
@@ -1739,42 +1897,129 @@ export const AdminDashboard: React.FC = () => {
               ) : (
                 <div className="space-y-6">
                   <div className="border-b pb-4 flex flex-wrap items-start justify-between gap-4">
-                    <div>
-                      <h3 className="text-xl font-extrabold text-slate-900">
-                        {lojaProntuario.nome}
-                      </h3>
-                      <p className="text-xs text-slate-500 mt-0.5">{lojaProntuario.endereco}</p>
-                      <div className="flex flex-wrap gap-3 mt-2 text-xs text-slate-600">
-                        {lojaProntuario.razao_social && (
-                          <span className="inline-flex items-center gap-1">
-                            <Building2 className="w-3.5 h-3.5 text-slate-400" />
-                            {lojaProntuario.razao_social}
-                          </span>
-                        )}
-                        {lojaProntuario.cnpj_cpf && (
-                          <span>CNPJ/CPF: {lojaProntuario.cnpj_cpf}</span>
-                        )}
-                        {lojaProntuario.telefone && (
-                          <span className="inline-flex items-center gap-1">
-                            <Phone className="w-3.5 h-3.5 text-slate-400" />
-                            {lojaProntuario.telefone}
-                          </span>
-                        )}
-                      </div>
-                      {lojaProntuario.observacoes && (
-                        <p className="text-xs text-amber-700 bg-amber-50 px-2.5 py-1 rounded-lg mt-2 inline-block">
-                          Obs.: {lojaProntuario.observacoes}
-                        </p>
+                    <div className="flex-1 min-w-[240px]">
+                      {isAdmin && editandoLojaId === lojaProntuario.id ? (
+                        <form
+                          onSubmit={salvarEdicaoLoja}
+                          className="p-4 rounded-xl bg-amber-50/60 border border-amber-300 space-y-2.5"
+                        >
+                          <p className="text-xs font-extrabold text-amber-900 uppercase">
+                            Editar Dados do Cliente (Admin)
+                          </p>
+                          <input
+                            type="text"
+                            required
+                            placeholder="Nome Fantasia / Loja *"
+                            value={editLojaNome}
+                            onChange={(e) => setEditLojaNome(e.target.value)}
+                            className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white font-bold"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Razão Social (opcional)"
+                            value={editLojaRazao}
+                            onChange={(e) => setEditLojaRazao(e.target.value)}
+                            className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white"
+                          />
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <input
+                              type="text"
+                              placeholder="CNPJ / CPF"
+                              value={editLojaCnpj}
+                              onChange={(e) => setEditLojaCnpj(e.target.value)}
+                              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white"
+                            />
+                            <input
+                              type="text"
+                              placeholder="Telefone / WhatsApp"
+                              value={editLojaTelefone}
+                              onChange={(e) => setEditLojaTelefone(e.target.value)}
+                              className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white"
+                            />
+                          </div>
+                          <input
+                            type="text"
+                            required
+                            placeholder="Endereço completo *"
+                            value={editLojaEndereco}
+                            onChange={(e) => setEditLojaEndereco(e.target.value)}
+                            className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white"
+                          />
+                          <input
+                            type="text"
+                            placeholder="Observações / Contato local"
+                            value={editLojaObs}
+                            onChange={(e) => setEditLojaObs(e.target.value)}
+                            className="w-full px-3 py-2 rounded-lg border border-slate-300 text-xs bg-white"
+                          />
+                          <div className="flex justify-end gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={cancelarEdicaoLoja}
+                              className="px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-700"
+                            >
+                              Cancelar
+                            </button>
+                            <button
+                              type="submit"
+                              disabled={salvandoLoja}
+                              className="inline-flex items-center gap-1 px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold"
+                            >
+                              <Check className="w-3.5 h-3.5" />
+                              {salvandoLoja ? 'Salvando...' : 'Salvar Cliente'}
+                            </button>
+                          </div>
+                        </form>
+                      ) : (
+                        <>
+                          <h3 className="text-xl font-extrabold text-slate-900">
+                            {lojaProntuario.nome}
+                          </h3>
+                          <p className="text-xs text-slate-500 mt-0.5">{lojaProntuario.endereco}</p>
+                          <div className="flex flex-wrap gap-3 mt-2 text-xs text-slate-600">
+                            {lojaProntuario.razao_social && (
+                              <span className="inline-flex items-center gap-1">
+                                <Building2 className="w-3.5 h-3.5 text-slate-400" />
+                                {lojaProntuario.razao_social}
+                              </span>
+                            )}
+                            {lojaProntuario.cnpj_cpf && (
+                              <span>CNPJ/CPF: {lojaProntuario.cnpj_cpf}</span>
+                            )}
+                            {lojaProntuario.telefone && (
+                              <span className="inline-flex items-center gap-1">
+                                <Phone className="w-3.5 h-3.5 text-slate-400" />
+                                {lojaProntuario.telefone}
+                              </span>
+                            )}
+                          </div>
+                          {lojaProntuario.observacoes && (
+                            <p className="text-xs text-amber-700 bg-amber-50 px-2.5 py-1 rounded-lg mt-2 inline-block">
+                              Obs.: {lojaProntuario.observacoes}
+                            </p>
+                          )}
+                        </>
                       )}
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() => abrirModalNovaOS(lojaProntuario.id)}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold rounded-xl shadow-sm transition shrink-0"
-                    >
-                      <Plus className="w-4 h-4" /> Nova OS para este Cliente
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {isAdmin && editandoLojaId !== lojaProntuario.id && (
+                        <button
+                          type="button"
+                          onClick={() => iniciarEdicaoLoja(lojaProntuario)}
+                          className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-extrabold rounded-xl transition"
+                        >
+                          <Pencil className="w-3.5 h-3.5" /> Editar Cliente
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => abrirModalNovaOS(lojaProntuario.id)}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold rounded-xl shadow-sm transition shrink-0"
+                      >
+                        <Plus className="w-4 h-4" /> Nova OS para este Cliente
+                      </button>
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
