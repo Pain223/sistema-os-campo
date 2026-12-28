@@ -11,6 +11,9 @@ interface SeletorFotosEtapaOSProps {
   badgePerfil?: string;
 }
 
+const ACCEPT_GALERIA =
+  'image/jpeg,image/jpg,image/png,image/webp,image/heic,image/heif,image/*';
+
 export const SeletorFotosEtapaOS: React.FC<SeletorFotosEtapaOSProps> = ({
   titulo,
   arquivos,
@@ -23,13 +26,16 @@ export const SeletorFotosEtapaOS: React.FC<SeletorFotosEtapaOSProps> = ({
   const galeriaRef = useRef<HTMLInputElement | null>(null);
   const cameraRef = useRef<HTMLInputElement | null>(null);
   const [erro, setErro] = useState<string | null>(null);
-  const [previews, setPreviews] = useState<string[]>([]);
+  const [previews, setPreviews] = useState<{ key: string; url: string }[]>([]);
 
   useEffect(() => {
-    const urls = arquivos.map((file) => URL.createObjectURL(file));
-    setPreviews(urls);
+    const itens = arquivos.map((file) => ({
+      key: `${file.name}-${file.size}-${file.lastModified}`,
+      url: URL.createObjectURL(file),
+    }));
+    setPreviews(itens);
     return () => {
-      urls.forEach((url) => URL.revokeObjectURL(url));
+      itens.forEach((item) => URL.revokeObjectURL(item.url));
     };
   }, [arquivos]);
 
@@ -41,7 +47,11 @@ export const SeletorFotosEtapaOS: React.FC<SeletorFotosEtapaOSProps> = ({
     const avisos: string[] = [];
 
     for (const file of recebidos) {
-      if (!file.type.startsWith('image/')) {
+      const ehImagem =
+        file.type.startsWith('image/') ||
+        /\.(jpe?g|png|webp|heic|heif|gif)$/i.test(file.name);
+
+      if (!ehImagem) {
         avisos.push(`"${file.name}" não é imagem.`);
         continue;
       }
@@ -69,6 +79,8 @@ export const SeletorFotosEtapaOS: React.FC<SeletorFotosEtapaOSProps> = ({
     onChange(arquivos.filter((_, i) => i !== idx));
   };
 
+  const bloqueado = disabled || arquivos.length >= maxFotos;
+
   return (
     <div className="border-2 border-dashed border-slate-300 rounded-xl p-3 space-y-2.5 bg-slate-50/50">
       <div className="flex items-center justify-between gap-2">
@@ -88,17 +100,17 @@ export const SeletorFotosEtapaOS: React.FC<SeletorFotosEtapaOSProps> = ({
       <div className="grid grid-cols-2 gap-2">
         <button
           type="button"
-          disabled={disabled || arquivos.length >= maxFotos}
+          disabled={bloqueado}
           onClick={() => galeriaRef.current?.click()}
           className="inline-flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-lg bg-white hover:bg-blue-50 text-slate-800 hover:text-blue-700 border border-slate-300 text-xs font-bold transition disabled:opacity-50"
         >
           <ImagePlus className="w-3.5 h-3.5 shrink-0" />
-          Galeria
+          Selecionar da galeria
         </button>
 
         <button
           type="button"
-          disabled={disabled || arquivos.length >= maxFotos}
+          disabled={bloqueado}
           onClick={() => cameraRef.current?.click()}
           className="inline-flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition disabled:opacity-50"
         >
@@ -110,9 +122,11 @@ export const SeletorFotosEtapaOS: React.FC<SeletorFotosEtapaOSProps> = ({
       <input
         ref={galeriaRef}
         type="file"
-        accept="image/*"
+        accept={ACCEPT_GALERIA}
         multiple
-        className="hidden"
+        disabled={bloqueado}
+        aria-label={`Selecionar fotos da galeria para ${titulo}`}
+        className="sr-only"
         onChange={(e) => {
           adicionar(e.target.files);
           e.target.value = '';
@@ -124,7 +138,9 @@ export const SeletorFotosEtapaOS: React.FC<SeletorFotosEtapaOSProps> = ({
         type="file"
         accept="image/*"
         capture="environment"
-        className="hidden"
+        disabled={bloqueado}
+        aria-label={`Tirar foto com a câmera para ${titulo}`}
+        className="sr-only"
         onChange={(e) => {
           adicionar(e.target.files);
           e.target.value = '';
@@ -139,13 +155,13 @@ export const SeletorFotosEtapaOS: React.FC<SeletorFotosEtapaOSProps> = ({
 
       {previews.length > 0 && (
         <div className="grid grid-cols-3 gap-2 pt-1">
-          {previews.map((src, idx) => (
+          {previews.map((item, idx) => (
             <div
-              key={`${src}-${idx}`}
+              key={item.key}
               className="relative aspect-square rounded-lg overflow-hidden border border-slate-200 bg-slate-900"
             >
               <img
-                src={src}
+                src={item.url}
                 alt={`${titulo} ${idx + 1}`}
                 className="w-full h-full object-cover"
               />
