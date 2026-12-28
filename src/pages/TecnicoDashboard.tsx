@@ -49,6 +49,7 @@ import {
 import { SERVICO_LABELS, dataUrlToBlob, formatarDataHora } from '../lib/utils';
 import { registrarLog } from '../lib/auditoria';
 import { SignaturePad } from '../components/shared/SignaturePad';
+import { SeletorFotosEtapaOS } from '../components/shared/SeletorFotosEtapaOS';
 import { ModalEditarOS, OrdemServicoEditavel } from '../components/shared/ModalEditarOS';
 import {
   ModalComprovanteOS,
@@ -1584,7 +1585,7 @@ export const TecnicoDashboard: React.FC = () => {
                         <div className="min-w-0 flex-1">
                           <p className="font-extrabold text-blue-700">
                             {osItem.codigo_os || `OS-${String(osItem.numero_os).padStart(4, '0')}`}{' '}
-                            - <span className="text-slate-900">{osItem.lojas?.nome}</span>
+                            • <span className="text-slate-900">{osItem.lojas?.nome}</span>
                           </p>
                           <p className="text-slate-500 truncate mt-0.5">{osItem.relatorio_texto}</p>
                           <p className="text-[11px] text-slate-400 mt-0.5">
@@ -2230,39 +2231,20 @@ export const TecnicoDashboard: React.FC = () => {
                 Depois)
               </h3>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <label className="border-2 border-dashed border-slate-300 rounded-xl p-4 text-center cursor-pointer hover:bg-slate-50 transition">
-                  <span className="block text-xs font-bold text-slate-700">Fotos do ANTES</span>
-                  <span className="block text-[11px] text-slate-400 mt-0.5">
-                    {fotosAntes.length > 0
-                      ? `${fotosAntes.length} foto(s) selecionada(s)`
-                      : 'Toque para anexar'}
-                  </span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    capture="environment"
-                    onChange={(e) => setFotosAntes(Array.from(e.target.files || []))}
-                    className="hidden"
-                  />
-                </label>
-
-                <label className="border-2 border-dashed border-slate-300 rounded-xl p-4 text-center cursor-pointer hover:bg-slate-50 transition">
-                  <span className="block text-xs font-bold text-slate-700">Fotos do DEPOIS</span>
-                  <span className="block text-[11px] text-slate-400 mt-0.5">
-                    {fotosDepois.length > 0
-                      ? `${fotosDepois.length} foto(s) selecionada(s)`
-                      : 'Toque para anexar'}
-                  </span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    multiple
-                    capture="environment"
-                    onChange={(e) => setFotosDepois(Array.from(e.target.files || []))}
-                    className="hidden"
-                  />
-                </label>
+                <SeletorFotosEtapaOS
+                  titulo="Fotos do ANTES"
+                  arquivos={fotosAntes}
+                  onChange={setFotosAntes}
+                  disabled={enviando}
+                  badgePerfil="Técnico"
+                />
+                <SeletorFotosEtapaOS
+                  titulo="Fotos do DEPOIS"
+                  arquivos={fotosDepois}
+                  onChange={setFotosDepois}
+                  disabled={enviando}
+                  badgePerfil="Técnico"
+                />
               </div>
             </section>
 
@@ -2667,39 +2649,20 @@ export const TecnicoDashboard: React.FC = () => {
                   <Camera className="w-3.5 h-3.5 text-purple-600" /> 6. Fotos (Antes e Depois)
                 </h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <label className="border-2 border-dashed border-slate-300 rounded-xl p-3 text-center cursor-pointer hover:bg-slate-50">
-                    <span className="block text-xs font-bold text-slate-700">Fotos do ANTES</span>
-                    <span className="block text-[11px] text-slate-400">
-                      {novaOsFotosAntes.length > 0
-                        ? `${novaOsFotosAntes.length} foto(s)`
-                        : 'Selecionar fotos'}
-                    </span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      multiple
-                      capture="environment"
-                      onChange={(e) => setNovaOsFotosAntes(Array.from(e.target.files || []))}
-                      className="hidden"
-                    />
-                  </label>
-
-                  <label className="border-2 border-dashed border-slate-300 rounded-xl p-3 text-center cursor-pointer hover:bg-slate-50">
-                    <span className="block text-xs font-bold text-slate-700">Fotos do DEPOIS</span>
-                    <span className="block text-[11px] text-slate-400">
-                      {novaOsFotosDepois.length > 0
-                        ? `${novaOsFotosDepois.length} foto(s)`
-                        : 'Selecionar fotos'}
-                    </span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      multiple
-                      capture="environment"
-                      onChange={(e) => setNovaOsFotosDepois(Array.from(e.target.files || []))}
-                      className="hidden"
-                    />
-                  </label>
+                  <SeletorFotosEtapaOS
+                    titulo="Fotos do ANTES"
+                    arquivos={novaOsFotosAntes}
+                    onChange={setNovaOsFotosAntes}
+                    disabled={salvandoNovaOS}
+                    badgePerfil="Técnico"
+                  />
+                  <SeletorFotosEtapaOS
+                    titulo="Fotos do DEPOIS"
+                    arquivos={novaOsFotosDepois}
+                    onChange={setNovaOsFotosDepois}
+                    disabled={salvandoNovaOS}
+                    badgePerfil="Técnico"
+                  />
                 </div>
               </div>
 
