@@ -68,6 +68,7 @@ import { isEmailPlanilhasRoseli } from '../lib/permissoes';
 import { ModalComprovanteOS } from '../components/shared/ModalComprovanteOS';
 import { ModalEditarOS, OrdemServicoEditavel } from '../components/shared/ModalEditarOS';
 import { SignaturePad } from '../components/shared/SignaturePad';
+import { SeletorFotosEtapaOS } from '../components/shared/SeletorFotosEtapaOS';
 import { AgendaAdmin } from '../components/admin/AgendaAdmin';
 import { EquipeAdmin } from '../components/admin/EquipeAdmin';
 import { PlanilhasClientesRoseli } from '../components/admin/PlanilhasClientesRoseli';
@@ -3288,37 +3289,20 @@ export const AdminDashboard: React.FC = () => {
                   <Camera className="w-3.5 h-3.5 text-purple-600" /> 6. Fotos (Antes e Depois)
                 </h4>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <label className="border-2 border-dashed border-slate-300 rounded-xl p-3 text-center cursor-pointer hover:bg-slate-50">
-                    <span className="block text-xs font-bold text-slate-700">Fotos do ANTES</span>
-                    <span className="block text-[11px] text-slate-400">
-                      {novaOsFotosAntes.length > 0
-                        ? `${novaOsFotosAntes.length} foto(s)`
-                        : 'Selecionar fotos'}
-                    </span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      multiple
-                      onChange={(e) => setNovaOsFotosAntes(Array.from(e.target.files || []))}
-                      className="hidden"
-                    />
-                  </label>
-
-                  <label className="border-2 border-dashed border-slate-300 rounded-xl p-3 text-center cursor-pointer hover:bg-slate-50">
-                    <span className="block text-xs font-bold text-slate-700">Fotos do DEPOIS</span>
-                    <span className="block text-[11px] text-slate-400">
-                      {novaOsFotosDepois.length > 0
-                        ? `${novaOsFotosDepois.length} foto(s)`
-                        : 'Selecionar fotos'}
-                    </span>
-                    <input
-                      type="file"
-                      accept="image/*"
-                      multiple
-                      onChange={(e) => setNovaOsFotosDepois(Array.from(e.target.files || []))}
-                      className="hidden"
-                    />
-                  </label>
+                  <SeletorFotosEtapaOS
+                    titulo="Fotos do ANTES"
+                    arquivos={novaOsFotosAntes}
+                    onChange={setNovaOsFotosAntes}
+                    disabled={salvandoNovaOS}
+                    badgePerfil={isAdmin ? 'Admin' : 'Técnico'}
+                  />
+                  <SeletorFotosEtapaOS
+                    titulo="Fotos do DEPOIS"
+                    arquivos={novaOsFotosDepois}
+                    onChange={setNovaOsFotosDepois}
+                    disabled={salvandoNovaOS}
+                    badgePerfil={isAdmin ? 'Admin' : 'Técnico'}
+                  />
                 </div>
               </div>
 
