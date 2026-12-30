@@ -21,6 +21,7 @@ import {
   ExternalLink,
   RefreshCw,
   Pencil,
+  Copy,
   Calendar,
   Users,
   ShieldCheck,
@@ -273,6 +274,14 @@ export const AdminDashboard: React.FC = () => {
   const [editApSetorId, setEditApSetorId] = useState('');
   const [editApObs, setEditApObs] = useState('');
   const [editApServico, setEditApServico] = useState<TipoServico | ''>('');
+
+  // Cópia / Duplicação de Aparelho Memorizado (mesma loja, lote ou outra unidade)
+  const [aparelhoParaCopiar, setAparelhoParaCopiar] = useState<LojaAparelho | null>(null);
+  const [copiarLojaDestinoId, setCopiarLojaDestinoId] = useState('');
+  const [copiarSetorDestinoId, setCopiarSetorDestinoId] = useState('');
+  const [copiarQuantidade, setCopiarQuantidade] = useState<number>(1);
+  const [copiarLimparSerie, setCopiarLimparSerie] = useState<boolean>(true);
+  const [copiandoAparelho, setCopiandoAparelho] = useState<boolean>(false);
 
   // Formulário Insumos
   const [novoInsumoNome, setNovoInsumoNome] = useState('');
@@ -965,6 +974,86 @@ export const AdminDashboard: React.FC = () => {
     }
   };
 
+  const abrirModalCopiarAparelho = (ap: LojaAparelho) => {
+    const lojaDefault = lojaProntuario?.id || ap.loja_id;
+    const setorDefault = lojaDefault === ap.loja_id ? ap.setor_id || '' : '';
+    setAparelhoParaCopiar(ap);
+    setCopiarLojaDestinoId(lojaDefault);
+    setCopiarSetorDestinoId(setorDefault);
+    setCopiarQuantidade(1);
+    setCopiarLimparSerie(true);
+  };
+
+  const fecharModalCopiarAparelho = () => {
+    setAparelhoParaCopiar(null);
+    setCopiarLojaDestinoId('');
+    setCopiarSetorDestinoId('');
+    setCopiarQuantidade(1);
+    setCopiarLimparSerie(true);
+  };
+
+  const confirmarCopiaAparelho = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!aparelhoParaCopiar || !copiarLojaDestinoId) return;
+
+    const qtdLote = Math.max(1, Number(copiarQuantidade) || 1);
+    const lojaDestinoNome =
+      lojas.find((l) => l.id === copiarLojaDestinoId)?.nome || 'Unidade';
+
+    setCopiandoAparelho(true);
+    try {
+      const { data, error } = await supabase
+        .from('loja_aparelhos')
+        .insert({
+          loja_id: copiarLojaDestinoId,
+          setor_id: copiarSetorDestinoId || null,
+          nome: aparelhoParaCopiar.nome,
+          marca_modelo: aparelhoParaCopiar.marca_modelo || null,
+          potencia_btus: aparelhoParaCopiar.potencia_btus || null,
+          quantidade: qtdLote,
+          numero_serie: copiarLimparSerie ? null : aparelhoParaCopiar.numero_serie || null,
+          observacoes: aparelhoParaCopiar.observacoes || null,
+        })
+        .select()
+        .single();
+
+      if (error) {
+        alert(`Não foi possível copiar o equipamento: ${error.message}`);
+        return;
+      }
+
+      if (data) {
+        const novoAp = data as LojaAparelho;
+        setAparelhos((prev) => [...prev, novoAp]);
+
+        await memorizarNoCatalogo({
+          nome: novoAp.nome,
+          marca_modelo: novoAp.marca_modelo || null,
+          potencia_btus: novoAp.potencia_btus || null,
+          observacoes_padrao: novoAp.observacoes || null,
+        });
+
+        registrarLog({
+          evento: 'create',
+          modulo: 'aparelhos',
+          descricao: `Copiou ${qtdLote}x "${novoAp.nome}" (baseado em ${aparelhoParaCopiar.nome}) para a loja "${lojaDestinoNome}".`,
+          detalhes: {
+            origem_id: aparelhoParaCopiar.id,
+            novo_id: novoAp.id,
+            loja_destino_id: copiarLojaDestinoId,
+            setor_destino_id: copiarSetorDestinoId || null,
+            quantidade: qtdLote,
+            limpou_serie: copiarLimparSerie,
+          },
+        });
+      }
+
+      fecharModalCopiarAparelho();
+    } finally {
+      setCopiandoAparelho(false);
+    }
+  };
+
   const iniciarEdicaoAparelho = (ap: LojaAparelho) => {
     setAparelhoEditandoId(ap.id);
     setEditApNome(ap.nome);
@@ -1283,6 +1372,7 @@ export const AdminDashboard: React.FC = () => {
   });
 
   const setoresNovaOS = setores.filter((s) => s.loja_id === novaOsLojaId);
+  const setoresCopiarDestino = setores.filter((s) => s.loja_id === copiarLojaDestinoId);
   const aparelhosNovaOS = aparelhos.filter((a) => {
     if (a.loja_id !== novaOsLojaId) return false;
     if (novaOsSetorId && a.setor_id && a.setor_id !== novaOsSetorId) return false;
@@ -2351,6 +2441,14 @@ export const AdminDashboard: React.FC = () => {
                                 <div className="flex items-center gap-1 shrink-0">
                                   <button
                                     type="button"
+                                    onClick={() => abrirModalCopiarAparelho(ap)}
+                                    title="Copiar / duplicar aparelho (mesma loja, lote ou outra unidade)"
+                                    className="p-1 rounded border border-blue-200 text-blue-700 hover:bg-blue-50"
+                                  >
+                                    <Copy className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
                                     onClick={() => iniciarEdicaoAparelho(ap)}
                                     title="Editar aparelho / registrar corretiva ou limpeza"
                                     className="p-1 rounded border border-amber-200 text-amber-700 hover:bg-amber-50"
@@ -2952,6 +3050,125 @@ export const AdminDashboard: React.FC = () => {
           </div>
         )}
       </main>
+
+      {/* ================= MODAL COPIAR / DUPLICAR APARELHO ================= */}
+      {aparelhoParaCopiar && (
+        <div className="fixed inset-0 z-50 bg-slate-900/70 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl max-w-md w-full shadow-2xl border border-slate-200 overflow-hidden">
+            <div className="bg-slate-900 text-white px-5 py-3.5 flex items-center justify-between gap-2">
+              <div>
+                <span className="text-[10px] uppercase tracking-wider text-blue-400 font-bold">
+                  Duplicar Memorizado
+                </span>
+                <h3 className="text-sm font-extrabold truncate">{aparelhoParaCopiar.nome}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={fecharModalCopiarAparelho}
+                className="p-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={confirmarCopiaAparelho} className="p-5 space-y-3.5 text-xs">
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-0.5">
+                <p className="font-bold text-slate-800">
+                  {aparelhoParaCopiar.nome}
+                  {formatarDescricaoEquipamento(aparelhoParaCopiar)
+                    ? ` • ${formatarDescricaoEquipamento(aparelhoParaCopiar)}`
+                    : ''}
+                </p>
+                {aparelhoParaCopiar.numero_serie && (
+                  <p className="text-[11px] text-slate-500">
+                    S/N original: {aparelhoParaCopiar.numero_serie}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label className="block font-bold text-slate-700 mb-1">
+                  Loja / Unidade de destino
+                </label>
+                <select
+                  value={copiarLojaDestinoId}
+                  onChange={(e) => {
+                    setCopiarLojaDestinoId(e.target.value);
+                    setCopiarSetorDestinoId('');
+                  }}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm"
+                >
+                  {lojas.map((l) => (
+                    <option key={l.id} value={l.id}>
+                      {l.nome}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Setor (opcional)</label>
+                  <select
+                    value={copiarSetorDestinoId}
+                    onChange={(e) => setCopiarSetorDestinoId(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm"
+                  >
+                    <option value="">Sem setor</option>
+                    {setoresCopiarDestino.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.nome}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block font-bold text-slate-700 mb-1">Quantidade (lote)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={999}
+                    value={copiarQuantidade}
+                    onChange={(e) =>
+                      setCopiarQuantidade(Math.max(1, Number(e.target.value) || 1))
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm font-bold text-center"
+                  />
+                </div>
+              </div>
+
+              <label className="flex items-center gap-2 text-slate-700 font-semibold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={copiarLimparSerie}
+                  onChange={(e) => setCopiarLimparSerie(e.target.checked)}
+                  className="rounded border-slate-300"
+                />
+                Limpar número de série na cópia (recomendado)
+              </label>
+
+              <div className="flex justify-end gap-2 pt-2 border-t">
+                <button
+                  type="button"
+                  onClick={fecharModalCopiarAparelho}
+                  className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={copiandoAparelho}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 text-white font-extrabold"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  {copiandoAparelho ? 'Copiando...' : `Copiar (${copiarQuantidade}x)`}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
 
       {/* ================= MODAL NOVA ORDEM DE SERVIÇO ================= */}
       {mostrarNovaOS && (
